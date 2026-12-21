@@ -304,7 +304,17 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
    */
   const pinned = useRef(new Map<string, { x: number; y: number }>());
 
-  const handleNodeDragStop = useCallback(
+  /**
+   * Pinned continuously, not only when the drag ends.
+   *
+   * The effect below rewrites every node's position whenever `nodes`
+   * recomputes, and `nodes` recomputes on any live-query update — a mention
+   * reindexing after a note is saved, and later any other writer. Pinning only
+   * at drag stop leaves a window where such an update lands mid-drag and yanks
+   * the node back to its ring position under the cursor. onNodeDrag fires
+   * throughout, so the pin is never behind the pointer.
+   */
+  const handleNodeDrag = useCallback(
     (_event: MouseEvent | TouchEvent, node: Node) => {
       pinned.current.set(node.id, node.position);
     },
@@ -483,7 +493,8 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
           edges={renderedEdges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
-          onNodeDragStop={handleNodeDragStop}
+          onNodeDrag={handleNodeDrag}
+          onNodeDragStop={handleNodeDrag}
           minZoom={0.1}
           proOptions={{ hideAttribution: false }}
           onNodeClick={(_event, node) =>
