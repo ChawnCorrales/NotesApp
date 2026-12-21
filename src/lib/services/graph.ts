@@ -22,6 +22,14 @@ export interface GraphEdge {
   kind: "stated" | "inferred";
   /** The relationship's label; absent for inferred edges. */
   label?: string;
+  /**
+   * Which relationship this edge is, for stated edges only.
+   *
+   * Without it the map can draw a connection but cannot act on one: removing,
+   * relabelling and re-pointing an edge all need to know the record behind it,
+   * and position in the list is not that.
+   */
+  relationshipId?: ID;
   /** How many notes the pair share; only meaningful when inferred. */
   sharedNotes?: number;
 }
@@ -92,6 +100,7 @@ export function combineEdges(
     targetEntityId: r.targetEntityId,
     kind: "stated",
     label: r.relationshipType,
+    relationshipId: r.id,
   }));
 
   const claimed = new Set(
