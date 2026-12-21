@@ -96,8 +96,17 @@ export function useReorderAnimation(order: string) {
      * against and nothing ever moved. Development double-invokes refs on
      * mount, which was enough to start it.
      *
-     * The remembered position is dropped on detach, though. A row that leaves
-     * and comes back has not travelled; it has arrived.
+     * The remembered position survives a detach, which is the whole point.
+     * A list fed by its own live query blinks through empty while the query
+     * reruns after a write, so the rows are torn down and rebuilt between the
+     * commit that moved them and the commit that draws them moved. Forgetting
+     * where they were during that blink left nothing to travel from, and the
+     * grid went back to jumping — only in the views whose data arrives that
+     * way, which is the sort of difference that looks like nothing at all.
+     *
+     * Positions are only ever read for an element that is currently mounted,
+     * so one left behind by a row that truly went away is never used; it is
+     * overwritten if that row returns.
      */
     const ref = (element: HTMLElement | null) => {
       if (element) {
@@ -105,7 +114,6 @@ export function useReorderAnimation(order: string) {
         return;
       }
       elements.current.delete(id);
-      places.current.delete(id);
     };
     refs.current.set(id, ref);
     return ref;

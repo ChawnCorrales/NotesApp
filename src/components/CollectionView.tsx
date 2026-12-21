@@ -23,6 +23,7 @@ import {
   type CollectionContents,
 } from "@/lib/services";
 import { THEME_KEYS, accentVar } from "@/lib/theme/palette";
+import { useReorderAnimation } from "./reorder-animation";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 
@@ -55,6 +56,15 @@ export function CollectionView({ collectionId }: { collectionId: string }) {
     (memberType: "note" | "entity", memberId: string) =>
       void removeFromCollection({ collectionId, memberType, memberId }),
     [collectionId],
+  );
+
+  /*
+   * The entity tiles slide when the collection's contents shift — something
+   * removed from the bundle, or added to it. The notes below them are a plain
+   * list rather than tiles and are left alone.
+   */
+  const placeTile = useReorderAnimation(
+    contents.entities.map((e) => e.id).join(),
   );
 
   if (!collection) {
@@ -169,6 +179,7 @@ export function CollectionView({ collectionId }: { collectionId: string }) {
               return (
                 <li
                   key={entity.id}
+                  ref={placeTile(entity.id)}
                   data-testid="collection-entity"
                   className="flex items-center gap-2 rounded border border-hair bg-surface px-2.5 py-1.5"
                 >
