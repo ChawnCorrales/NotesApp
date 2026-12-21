@@ -1,0 +1,179 @@
+"use client";
+
+import {
+  BaseEdge,
+  EdgeLabelRenderer,
+  useInternalNode,
+  type Edge,
+  type EdgeProps,
+  type InternalNode,
+  type Node,
+  type XYPosition,
+} from "@xyflow/react";
+
+/**
+ * An edge that attaches wherever the nodes happen to be, rather than to a
+ * fixed dot.
+ *
+ * React Flow's built-in edges run handle to handle, and the default node
+ * publishes one handle at top-centre and one at bottom-centre. So every link
+ * left the bottom of its source and climbed into the top of its target, no
+ * matter where the two sat — two entities side by side were joined by a line
+ * that looped under and around. On a radial layout, where a node's neighbours
+ * surround it, that is wrong for most of the map at once.
+ *
+ * This finds where the line between the two centres crosses each node's box
+ * and draws between those points, so a link always meets the node face-on and
+ * points at the thing it connects. The attachment follows the nodes as the GM
+ * drags them.
+ */
+
+export type GraphEdgeData = {
+  /** Absent on inferred edges, which stay unlabelled. */
+  label?: string;
+  kind: "stated" | "inferred";
+  /** This edge's place among the edges joining the same pair, and how many. */
+  spreadIndex: number;
+  spreadCount: number;
+};
+
+/** How far apart parallel edges are bowed, in pixels at the midpoint. */
+const SPREAD = 38;
+
+export type GraphFloatingEdgeType = Edge<GraphEdgeData, "floating">;
+
+function centreOf(node: InternalNode<Node>): XYPosition {
+  return {
+    x: node.internals.positionAbsolute.x + sizeOf(node).w / 2,
+    y: node.internals.positionAbsolute.y + sizeOf(node).h / 2,
+  };
+}
+
+/**
+ * Measured first, declared second. GraphView declares width and height
+ * precisely because React Flow's measurement pass does not always land here,
+ * and without the fallback the maths would collapse every node to a point.
+ */
+function sizeOf(node: InternalNode<Node>): { w: number; h: number } {
+  return {
+    w: node.measured.width ?? node.width ?? 0,
+    h: node.measured.height ?? node.height ?? 0,
+  };
+}
+
+/**
+ * Where the ray from `node`'s centre toward `toward`'s centre leaves `node`'s
+ * box.
+ *
+ * Scaling the direction vector until whichever component reaches the box's
+ * half-extent first lands exactly on the perimeter, corner cases included.
+ */
+function perimeterPoint(
+  node: InternalNode<Node>,
+  toward: InternalNode<Node>,
+): XYPosition {
+  const { w, h } = sizeOf(node);
+  const from = centreOf(node);
+  const to = centreOf(toward);
+
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (dx === 0 && dy === 0) return from;
+
+  const half = { x: w / 2, y: h / 2 };
+  const scale =
+    1 / Math.max(Math.abs(dx) / (half.x || 1), Math.abs(dy) / (half.y || 1));
+
+  return { x: from.x + dx * scale, y: from.y + dy * scale };
+}
+
+/**
+ * A quadratic bow between the two points, bent sideways by `offset`.
+ *
+ * Quadratic rather than React Flow's bezier helper, whose control points are
+ * pinned to the compass direction the edge leaves by. That is the right shape
+ * for a flowchart, where edges leave a fixed side, and the wrong one here:
+ * these endpoints move freely around the node, and a sideways bow is also what
+ * lets parallel edges separate.
+ *
+ * An offset of zero is a straight line, which is what a single edge gets.
+ */
+function bow(
+  from: XYPosition,
+  to: XYPosition,
+  offset: number,
+): { path: string; labelX: number; labelY: number } {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy) || 1;
+
+  // The normal to the line, which is the direction to bow in.
+  const nx = -dy / length;
+  const ny = dx / length;
+
+  // Doubled, because a quadratic curve only reaches halfway to its control
+  // point: this puts the curve itself `offset` away at its midpoint.
+  const control = {
+    x: (from.x + to.x) / 2 + nx * offset * 2,
+    y: (from.y + to.y) / 2 + ny * offset * 2,
+  };
+
+  return {
+    path: `M${from.x},${from.y} Q${control.x},${control.y} ${to.x},${to.y}`,
+    // The curve at t = 0.5.
+    labelX: 0.25 * from.x + 0.5 * control.x + 0.25 * to.x,
+    labelY: 0.25 * from.y + 0.5 * control.y + 0.25 * to.y,
+  };
+}
+
+export function GraphFloatingEdge({
+  id,
+  source,
+  target,
+  markerEnd,
+  style,
+  data,
+}: EdgeProps<GraphFloatingEdgeType>) {
+  const sourceNode = useInternalNode(source);
+  const targetNode = useInternalNode(target);
+
+  // Mid-delete, or before a node is in the store, there is nothing to join.
+  if (!sourceNode || !targetNode) return null;
+
+  const from = perimeterPoint(sourceNode, targetNode);
+  const to = perimeterPoint(targetNode, sourceNode);
+
+  /*
+   * Centred on zero, so a lone edge runs straight and a pair splits evenly
+   * either side rather than one staying put and the rest drifting off.
+   */
+  const count = data?.spreadCount ?? 1;
+  const offset = ((data?.spreadIndex ?? 0) - (count - 1) / 2) * SPREAD;
+
+  const { path, labelX, labelY } = bow(from, to, offset);
+
+  return (
+    <>
+      <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} />
+
+      {/*
+        Rendered as HTML rather than an SVG <text>, which is what let the old
+        label be styled with `fill`. Real CSS means the label reads against the
+        canvas at any zoom, and picks up the theme tokens the rest of the app
+        uses.
+      */}
+      {data?.label ? (
+        <EdgeLabelRenderer>
+          <div
+            className="pointer-events-none absolute rounded bg-surface px-1 text-[10px] text-ink-muted"
+            style={{
+              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+            }}
+          >
+            {data.label}
+          </div>
+        </EdgeLabelRenderer>
+      ) : null}
+    </>
+  );
+}

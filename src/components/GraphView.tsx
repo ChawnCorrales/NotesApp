@@ -22,6 +22,7 @@ import {
   Controls,
   ReactFlow,
   ReactFlowProvider,
+  ConnectionMode,
   useEdgesState,
   useNodesState,
   useReactFlow,
@@ -38,13 +39,23 @@ import {
   type CampaignGraph,
 } from "@/lib/services";
 import { ConnectEntitiesDialog } from "./ConnectEntitiesDialog";
+import { GraphEntityNode, NODE_RING } from "./GraphEntityNode";
+import { GraphFloatingEdge } from "./GraphFloatingEdge";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 
 /* Node sizing, estimated from the label at the graph's fixed 12px font. */
-const NODE_PADDING_X = 28;
+const NODE_PADDING_X = 28 + NODE_RING * 2;
 const NODE_CHAR_WIDTH = 7.1;
-const NODE_HEIGHT = 32;
+const NODE_HEIGHT = 32 + NODE_RING * 2;
+
+/*
+ * Hoisted out of the component. React Flow warns about these being new objects
+ * on every render, and re-registering node types remounts every node — which
+ * is the same viewport-destroying remount GraphView already works to avoid.
+ */
+const NODE_TYPES = { entity: GraphEntityNode };
+const EDGE_TYPES = { floating: GraphFloatingEdge };
 
 /** Breathing room between the graph's bounding box and the canvas edge. */
 const GRAPH_MARGIN = 60;
@@ -252,7 +263,8 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
       return {
         id: entity.id,
         position: positions.get(entity.id) ?? { x: 0, y: 0 },
-        data: { label },
+        type: "entity",
+        data: { label, color },
         // Declared rather than measured. React Flow keeps a node
         // `visibility: hidden` until its ResizeObserver reports a size, and
         // that pass does not complete here — so the graph would render an empty
@@ -260,17 +272,6 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
         // estimating from label length is both sufficient and stable.
         width: Math.round(NODE_PADDING_X + label.length * NODE_CHAR_WIDTH),
         height: NODE_HEIGHT,
-        style: {
-          background: "var(--bg-raised)",
-          border: `1px solid ${color}`,
-          borderRadius: 6,
-          color: "var(--ink)",
-          fontSize: 12,
-          padding: "6px 10px",
-          // No explicit width: React Flow measures each node before revealing
-          // it, and an "auto" width leaves it permanently hidden.
-          whiteSpace: "nowrap",
-        },
       } satisfies Node;
     });
   }, [visibleEntities, typeById]);
@@ -284,13 +285,41 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
   const edges = useMemo<Edge[]>(() => {
     const visible = new Set(visibleEntities.map((e) => e.id));
 
-    return graph.edges
+    const drawn = graph.edges
       .filter(
         (edge) =>
           visible.has(edge.sourceEntityId) && visible.has(edge.targetEntityId),
       )
-      .filter((edge) => showCoOccurrence || edge.kind === "stated")
-      .map((edge, index) => ({
+      .filter((edge) => showCoOccurrence || edge.kind === "stated");
+
+    /*
+     * How many edges join each pair, and which one this is.
+     *
+     * Giving them distinct ids stopped React Flow collapsing them into one
+     * edge, but did nothing about the drawing: two edges between the same two
+     * nodes take the same route, so they land exactly on top of each other and
+     * their labels stack. The GM sees one line and has no way to tell that the
+     * second relationship was recorded at all. GraphFloatingEdge bows each one
+     * aside by its place in the group.
+     *
+     * Keyed on the unordered pair, so a stated edge and the co-occurrence edge
+     * shadowing it separate too.
+     */
+    const pairOf = (edge: CampaignGraph["edges"][number]) =>
+      [edge.sourceEntityId, edge.targetEntityId].sort().join("\u0000");
+
+    const total = new Map<string, number>();
+    for (const edge of drawn) {
+      total.set(pairOf(edge), (total.get(pairOf(edge)) ?? 0) + 1);
+    }
+    const seen = new Map<string, number>();
+
+    return drawn.map((edge, index) => {
+      const pair = pairOf(edge);
+      const spreadIndex = seen.get(pair) ?? 0;
+      seen.set(pair, spreadIndex + 1);
+
+      return {
         /*
          * Indexed, because the pair alone is not unique. A GM may state that
          * Marrow works in Greyhaven *and* owns it; both are real, and keying
@@ -300,20 +329,30 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
         id: `${edge.kind}-${edge.sourceEntityId}-${edge.targetEntityId}-${index}`,
         source: edge.sourceEntityId,
         target: edge.targetEntityId,
+        type: "floating",
         ...(edge.kind === "stated"
           ? {
-              label: edge.label,
-              labelStyle: { fill: "var(--ink-muted)", fontSize: 10 },
-              labelBgStyle: { fill: "var(--bg-surface)" },
+              data: {
+                label: edge.label,
+                kind: "stated" as const,
+                spreadIndex,
+                spreadCount: total.get(pair) ?? 1,
+              },
               style: { stroke: "var(--accent-candle)" },
             }
           : {
+              data: {
+                kind: "inferred" as const,
+                spreadIndex,
+                spreadCount: total.get(pair) ?? 1,
+              },
               style: {
                 stroke: "var(--border-strong)",
                 strokeDasharray: "4 4",
               },
             }),
-      }));
+      };
+    });
   }, [graph, visibleEntities, showCoOccurrence]);
 
   /**
@@ -348,11 +387,47 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
    * the node back to its ring position under the cursor. onNodeDrag fires
    * throughout, so the pin is never behind the pointer.
    */
+  /**
+   * Set while a gesture is in flight, so the click the browser fires on mouseup
+   * can be told apart from a real click on the node.
+   *
+   * Both of the map's drag gestures end over the node they started on, and
+   * both therefore produce a click: nudging a node, and starting a connection
+   * on the border and thinking better of it. Navigating to the entity page is
+   * the wrong answer to either, and it was especially wrong for the second,
+   * where it left the map mid-relationship.
+   */
+  const gesturing = useRef(false);
+
+  const beginGesture = useCallback(() => {
+    gesturing.current = true;
+  }, []);
+
+  /**
+   * Cleared after the click rather than before it. The browser fires click
+   * synchronously off the same mouseup that ends the gesture, so a timeout of
+   * zero is already late enough, and nothing is left armed for the next one.
+   */
+  const endGesture = useCallback(() => {
+    setTimeout(() => {
+      gesturing.current = false;
+    }, 0);
+  }, []);
+
   const handleNodeDrag = useCallback(
     (_event: MouseEvent | TouchEvent, node: Node) => {
+      gesturing.current = true;
       pinned.current.set(node.id, node.position);
     },
     [],
+  );
+
+  const handleNodeDragStop = useCallback(
+    (event: MouseEvent | TouchEvent, node: Node) => {
+      handleNodeDrag(event, node);
+      endGesture();
+    },
+    [handleNodeDrag, endGesture],
   );
 
   useEffect(() => {
@@ -528,13 +603,37 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeDrag={handleNodeDrag}
-          onNodeDragStop={handleNodeDrag}
+          onNodeDragStop={handleNodeDragStop}
+          onConnectStart={beginGesture}
+          onConnectEnd={endGesture}
           onConnect={handleConnect}
+          nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
+          /*
+           * Loose, so a drag joins two entities whichever end the GM started
+           * from. Strict would require them to leave a source and arrive at a
+           * target, which is a distinction the map does not make: a
+           * relationship here is between two entities, not from one to one.
+           */
+          connectionMode={ConnectionMode.Loose}
+          /*
+           * Raised from the default 20. This is how close the pointer has to
+           * get before a connection snaps to a node, and the whole point of
+           * the exercise is to stop asking for precision.
+           */
+          connectionRadius={60}
           minZoom={0.1}
           proOptions={{ hideAttribution: false }}
-          onNodeClick={(_event, node) =>
-            navigate({ kind: "entity", entityId: node.id })
-          }
+          /*
+           * Only an actual click. A connection the GM started on the border
+           * and abandoned, or a node they nudged, both end as a click on the
+           * node — and navigating away from the map in the middle of drawing a
+           * relationship is the worst possible answer to a near miss.
+           */
+          onNodeClick={(_event, node) => {
+            if (gesturing.current) return;
+            navigate({ kind: "entity", entityId: node.id });
+          }}
         >
           <Background color="var(--border-hair)" gap={28} />
           <Controls showInteractive={false} />

@@ -448,15 +448,30 @@ test("the section picker on a card does not render its own label", async ({ page
  * relationship with no type is a guess rather than canon.
  */
 
-/** Drags from one node's source handle to another's target handle. */
-async function connect(page: Page, from: Locator, to: Locator) {
-  const a = await from.locator(".react-flow__handle.source").boundingBox();
-  const b = await to.locator(".react-flow__handle.target").boundingBox();
-  if (!a || !b) throw new Error("connector handles not found on the nodes");
+/** A point on the node's connectable border, as a hand would aim for it. */
+function onBorder(box: { x: number; y: number; width: number }) {
+  return { x: box.x + box.width / 2, y: box.y + 4 };
+}
 
-  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+/**
+ * Drags border to border, which is the gesture a GM actually makes.
+ *
+ * Deliberately not aimed at a handle's measured centre, which is what this
+ * helper used to do. The handle now covers the whole node, so its centre is
+ * under the label — and the label is the drag-to-move target. Aiming there
+ * would move the node and test nothing.
+ */
+async function connect(page: Page, from: Locator, to: Locator) {
+  const a = await from.boundingBox();
+  const b = await to.boundingBox();
+  if (!a || !b) throw new Error("nodes not found on the canvas");
+
+  const start = onBorder(a);
+  const end = onBorder(b);
+
+  await page.mouse.move(start.x, start.y);
   await page.mouse.down();
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 15 });
+  await page.mouse.move(end.x, end.y, { steps: 15 });
   await page.mouse.up();
 }
 
@@ -480,6 +495,169 @@ test("dragging between two nodes records a relationship", async ({ page }) => {
 
   await expect(page.locator(".react-flow__edge")).toHaveCount(1);
   await expect(content(page).getByText("owns")).toBeVisible();
+});
+
+/**
+ * The geometry of every drawn edge, read back out of the DOM.
+ *
+ * Endpoints come from the path`s own "d", and node boxes from the transform
+ * React Flow writes. Both live in the same flow coordinate space, so they can
+ * be compared directly without unpicking the viewport`s pan and zoom.
+ */
+async function edgeGeometry(page: Page) {
+  return page.evaluate(() => {
+    const box = (el: Element) => {
+      const h = el as HTMLElement;
+      const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(
+        h.style.transform,
+      );
+      if (!m) throw new Error("node has no transform yet");
+      return {
+        x: Number(m[1]),
+        y: Number(m[2]),
+        w: h.offsetWidth,
+        h: h.offsetHeight,
+      };
+    };
+
+    const boxes = new Map<string, ReturnType<typeof box>>();
+    document.querySelectorAll(".react-flow__node").forEach((el) => {
+      boxes.set(el.getAttribute("data-id") ?? "", box(el));
+    });
+
+    return Array.from(document.querySelectorAll(".react-flow__edge")).map(
+      (el) => {
+        const d =
+          el.querySelector(".react-flow__edge-path")?.getAttribute("d") ?? "";
+        const n = (d.match(/-?[\d.]+/g) ?? []).map(Number);
+        const id = el.id ?? "";
+        return {
+          id,
+          start: { x: n[0], y: n[1] },
+          end: { x: n[n.length - 2], y: n[n.length - 1] },
+          boxes: Array.from(boxes.values()),
+        };
+      },
+    );
+  });
+}
+
+/** True when the point sits on the outline of the box, not merely inside it. */
+function onOutline(
+  b: { x: number; y: number; w: number; h: number },
+  p: { x: number; y: number },
+) {
+  const tol = 0.75;
+  const inside =
+    p.x >= b.x - tol &&
+    p.x <= b.x + b.w + tol &&
+    p.y >= b.y - tol &&
+    p.y <= b.y + b.h + tol;
+  const touches =
+    Math.abs(p.x - b.x) <= tol ||
+    Math.abs(p.x - (b.x + b.w)) <= tol ||
+    Math.abs(p.y - b.y) <= tol ||
+    Math.abs(p.y - (b.y + b.h)) <= tol;
+  return inside && touches;
+}
+
+/*
+ * The complaint behind this was that links did not meet the nodes. React
+ * Flow`s built-in edges run handle to handle, and the default node publishes
+ * one handle at top-centre and one at bottom-centre, so a link left the bottom
+ * of its source and climbed into the top of its target however the two were
+ * arranged. On a radial layout that is wrong for most of the map at once.
+ */
+/*
+ * The node is one big connection handle with its label laid over the middle,
+ * so the two drag gestures share a node and must not share a meaning. These
+ * two tests are the boundary between them.
+ */
+test("the middle of a node moves it rather than connecting it", async ({
+  page,
+}) => {
+  await twoEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  const before = await settledNodeTransform(marrow);
+  await settledNodeTransform(greyhaven);
+
+  const box = await marrow.boundingBox();
+  if (!box) throw new Error("Marrow is not on the canvas");
+
+  // Dead centre, which is label rather than border.
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 90, {
+    steps: 12,
+  });
+  await page.mouse.up();
+
+  await expect(
+    page.getByRole("dialog", { name: "Name this relationship" }),
+  ).toBeHidden();
+  expect(await settledNodeTransform(marrow)).not.toBe(before);
+});
+
+test("a connection dropped on nothing leaves the map where it was", async ({
+  page,
+}) => {
+  await twoEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  await settledNodeTransform(marrow);
+
+  const box = await marrow.boundingBox();
+  if (!box) throw new Error("Marrow is not on the canvas");
+
+  // From the border, out to bare canvas.
+  await page.mouse.move(box.x + box.width / 2, box.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y - 160, { steps: 12 });
+  await page.mouse.up();
+
+  await expect(
+    page.getByRole("dialog", { name: "Name this relationship" }),
+  ).toBeHidden();
+
+  /*
+   * The map is still here. A near miss used to count as a click on the node
+   * and navigate to the entity page, which threw the GM off the map in the
+   * middle of drawing a relationship.
+   */
+  await expect(page.locator(".react-flow")).toBeVisible();
+  await expect(page.getByLabel("Entity name")).toHaveCount(0);
+});
+
+test("every link lands on both of the nodes it joins", async ({ page }) => {
+  await twoEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  await settledNodeTransform(marrow);
+  await settledNodeTransform(greyhaven);
+
+  await connect(page, marrow, greyhaven);
+  const dialog = page.getByRole("dialog", { name: "Name this relationship" });
+  await dialog.getByLabel("How are they connected?").fill("owns");
+  await dialog.getByTestId("confirm-relationship").click();
+
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+
+  await expect
+    .poll(async () => {
+      const edges = await edgeGeometry(page);
+      if (edges.length === 0) return "no edges";
+      return edges.every(
+        (e) =>
+          e.boxes.some((b) => onOutline(b, e.start)) &&
+          e.boxes.some((b) => onOutline(b, e.end)),
+      )
+        ? "attached"
+        : "floating free";
+    })
+    .toBe("attached");
 });
 
 test("abandoning the dialog records nothing", async ({ page }) => {
