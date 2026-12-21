@@ -19,6 +19,7 @@ import {
   updateEntityType,
 } from "@/lib/services";
 import type { EntityType } from "@/lib/db/types";
+import { carries, DRAG_SECTION } from "@/lib/dnd";
 import { THEME_KEYS } from "@/lib/theme/palette";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
@@ -74,11 +75,11 @@ export function CampaignCanon({ onQuickNote }: { onQuickNote: () => void }) {
   );
 
   const handleDrop = useCallback(
-    async (targetId: string) => {
-      if (!dragging || dragging === targetId) return;
+    async (movedId: string, targetId: string) => {
+      if (movedId === targetId) return;
 
       const ordered = [...entityTypes].sort((a, b) => a.sortOrder - b.sortOrder);
-      const from = ordered.findIndex((t) => t.id === dragging);
+      const from = ordered.findIndex((t) => t.id === movedId);
       const to = ordered.findIndex((t) => t.id === targetId);
       if (from === -1 || to === -1) return;
 
@@ -87,7 +88,7 @@ export function CampaignCanon({ onQuickNote }: { onQuickNote: () => void }) {
       await reorderEntityTypes(ordered.map((t) => t.id));
       setDragging(null);
     },
-    [dragging, entityTypes],
+    [entityTypes],
   );
 
   const addSection = useCallback(async () => {
@@ -181,7 +182,8 @@ export function CampaignCanon({ onQuickNote }: { onQuickNote: () => void }) {
               onMove={(direction) => void move(type.id, direction)}
               onRemove={() => void remove(type)}
               onDragStart={() => setDragging(type.id)}
-              onDropOn={() => void handleDrop(type.id)}
+              onDragEnd={() => setDragging(null)}
+              onDropOn={(movedId) => void handleDrop(movedId, type.id)}
               isDragging={dragging === type.id}
             />
           </li>
@@ -210,6 +212,7 @@ function SectionCard({
   onMove,
   onRemove,
   onDragStart,
+  onDragEnd,
   onDropOn,
   isDragging,
 }: {
@@ -225,7 +228,8 @@ function SectionCard({
   onMove: (direction: -1 | 1) => void;
   onRemove: () => void;
   onDragStart: () => void;
-  onDropOn: () => void;
+  onDragEnd: () => void;
+  onDropOn: (movedId: string) => void;
   isDragging: boolean;
 }) {
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -325,11 +329,30 @@ function SectionCard({
   return (
     <div
       draggable
-      onDragStart={onDragStart}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
+      onDragStart={(e) => {
+        e.dataTransfer.setData(DRAG_SECTION, type.id);
+        e.dataTransfer.effectAllowed = "move";
+        onDragStart();
+      }}
+      onDragEnd={onDragEnd}
+      /*
+        What is being dragged travels in the drag itself rather than in this
+        page's state. The state said only that a card had been picked up *here*,
+        so anything else dragged over a card — a note, an entity, a file — was
+        taken as a reorder of whichever card was last touched. It also means a
+        section can be reordered from the sidebar and from this grid by the one
+        mechanism, rather than two that have to be kept in step.
+      */
+      onDragOver={(e) => {
+        if (!carries(e, DRAG_SECTION)) return;
         e.preventDefault();
-        onDropOn();
+        e.dataTransfer.dropEffect = "move";
+      }}
+      onDrop={(e) => {
+        if (!carries(e, DRAG_SECTION)) return;
+        e.preventDefault();
+        const movedId = e.dataTransfer.getData(DRAG_SECTION);
+        if (movedId) onDropOn(movedId);
       }}
       data-testid="canon-section"
       data-section-name={type.name}

@@ -16,11 +16,18 @@ import {
   listCollectionSummaries,
   addToCollection,
   listRecentNotes,
+  reorderEntityTypes,
   updateEntity,
   type CollectionSummary,
 } from "@/lib/services";
 import type { Note } from "@/lib/db/types";
-import { carriedType, carries, DRAG_ENTITY, DRAG_NOTE } from "@/lib/dnd";
+import {
+  carriedType,
+  carries,
+  DRAG_ENTITY,
+  DRAG_NOTE,
+  DRAG_SECTION,
+} from "@/lib/dnd";
 import { accentVar } from "@/lib/theme/palette";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
@@ -37,6 +44,48 @@ export function Sidebar() {
   const [query, setQuery] = useState("");
   /** Section currently under a dragged entity, for the drop highlight. */
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  /**
+   * The section being dragged to a new place in the order, if any.
+   *
+   * Separate from `dropTarget`, which marks a section an *entity* is about to
+   * be filed into. The same row answers both gestures, and they mean opposite
+   * things — one moves the row, the other moves something into it — so they
+   * are shown differently and tracked apart.
+   */
+  const [movingSection, setMovingSection] = useState<string | null>(null);
+  const [sectionTarget, setSectionTarget] = useState<string | null>(null);
+
+  const clearSectionDrag = useCallback(() => {
+    setMovingSection(null);
+    setSectionTarget(null);
+  }, []);
+
+  /**
+   * Moves a section to where another one sits, and shifts the rest along.
+   *
+   * Dropping on a row means taking that row's place, which is the same rule
+   * the Canon grid follows — the two have to agree, because they are the same
+   * list and the GM will use whichever is in front of them.
+   *
+   * The whole order is written rather than the one row that moved, so what is
+   * stored cannot drift from what is on screen.
+   */
+  const moveSection = useCallback(
+    async (movedId: string, targetId: string) => {
+      if (movedId === targetId) return;
+
+      const ordered = [...entityTypes].sort((a, b) => a.sortOrder - b.sortOrder);
+      const from = ordered.findIndex((t) => t.id === movedId);
+      const to = ordered.findIndex((t) => t.id === targetId);
+      if (from === -1 || to === -1) return;
+
+      const [moved] = ordered.splice(from, 1);
+      ordered.splice(to, 0, moved);
+      await reorderEntityTypes(ordered.map((t) => t.id));
+    },
+    [entityTypes],
+  );
   /** Collection currently under a drag. Separate, so only one lights up. */
   const [collectionTarget, setCollectionTarget] = useState<string | null>(null);
 
@@ -167,6 +216,8 @@ export function Sidebar() {
                 current.kind === "section" && current.entityTypeId === type.id;
 
               const isDropTarget = dropTarget === type.id;
+              const isMoving = movingSection === type.id;
+              const isSectionTarget = sectionTarget === type.id;
 
               return (
                 <button
@@ -182,30 +233,76 @@ export function Sidebar() {
                     }
                   }}
                   /*
-                    Only entities. A note dragged from the folder tree carries a
-                    different type, so it is not a valid drop here and the
-                    browser says so rather than this handler having to.
+                    A section can be picked up and dropped on another to put it
+                    there. Reordering was buttons-only in the Canon grid and
+                    nothing at all here, which made the sidebar — the list the
+                    GM actually looks at — the one place its order could not be
+                    changed.
+                  */
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(DRAG_SECTION, type.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    setMovingSection(type.id);
+                  }}
+                  onDragEnd={clearSectionDrag}
+                  /*
+                    Two kinds of drag land here and mean opposite things: a
+                    section lands *as* this row, an entity lands *in* it. A note
+                    from the folder tree is neither, so it is simply not a valid
+                    drop and the browser says so rather than this handler having
+                    to.
                   */
                   onDragOver={(e) => {
+                    if (carries(e, DRAG_SECTION)) {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      setSectionTarget(type.id);
+                      return;
+                    }
                     if (!carries(e, DRAG_ENTITY)) return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
                     setDropTarget(type.id);
                   }}
-                  onDragLeave={() => setDropTarget(null)}
+                  onDragLeave={() => {
+                    setDropTarget(null);
+                    setSectionTarget((current) =>
+                      current === type.id ? null : current,
+                    );
+                  }}
                   onDrop={(e) => {
+                    if (carries(e, DRAG_SECTION)) {
+                      e.preventDefault();
+                      const movedId = e.dataTransfer.getData(DRAG_SECTION);
+                      clearSectionDrag();
+                      if (movedId) void moveSection(movedId, type.id);
+                      return;
+                    }
                     if (!carries(e, DRAG_ENTITY)) return;
                     e.preventDefault();
                     setDropTarget(null);
                     const entityId = e.dataTransfer.getData(DRAG_ENTITY);
                     if (entityId) void updateEntity(entityId, { entityTypeId: type.id });
                   }}
+                  /*
+                    The two drops are shown differently because they do
+                    different things. An entity landing *in* a section fills
+                    the row, the way a folder lights up to receive a note; a
+                    section landing *as* this row marks its edge, which is
+                    where the dragged one is about to sit. The row being
+                    carried fades, so it is clear what is in hand.
+                  */
                   className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm transition-colors ${
-                    isDropTarget
-                      ? "bg-candle/20 text-candle ring-1 ring-candle/60"
-                      : active
-                        ? "bg-raised text-candle"
-                        : "text-ink-muted hover:bg-raised hover:text-ink"
+                    isMoving ? "opacity-40" : ""
+                  } ${
+                    isSectionTarget
+                      ? "ring-1 ring-candle bg-raised text-ink"
+                      : isDropTarget
+                        ? "bg-candle/20 text-candle ring-1 ring-candle/60"
+                        : active
+                          ? "bg-raised text-candle"
+                          : "text-ink-muted hover:bg-raised hover:text-ink"
                   }`}
                 >
                   <span

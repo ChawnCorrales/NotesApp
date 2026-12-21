@@ -26,6 +26,17 @@ export const DRAG_FOLDER = "application/x-notesapp-folder";
 /** An entity, dragged from a Canon section. */
 export const DRAG_ENTITY = "application/x-notesapp-entity";
 
+/**
+ * A Canon section, dragged to reorder it.
+ *
+ * Sections are reordered in two places — the sidebar and the Canon grid — and
+ * a section can be dropped on another section in both. The type matters more
+ * here than elsewhere: a sidebar section is already a drop target for entities
+ * being refiled, so the two gestures land on the same element and the payload
+ * is what tells them apart.
+ */
+export const DRAG_SECTION = "application/x-notesapp-section";
+
 /** True when a drag event is carrying `type`. */
 export function carries(event: React.DragEvent, type: string): boolean {
   return Array.from(event.dataTransfer.types).includes(type);
