@@ -129,7 +129,12 @@ export { syncTasksForNote } from "./repository";
 export { listTasks, listEntityTypesUnordered } from "./reads";
 
 /* --------------------------------------------------------- relationships */
-export { createRelationship, deleteRelationship } from "./repository";
+export {
+  createRelationship,
+  deleteRelationship,
+  restoreRelationship,
+  updateRelationship,
+} from "./repository";
 export {
   getEntityRelationships,
   listRelationships,

@@ -10,6 +10,7 @@ import {
   type Node,
   type XYPosition,
 } from "@xyflow/react";
+import { useGraphEdgeActions } from "./graph-edge-context";
 
 /**
  * An edge that attaches wherever the nodes happen to be, rather than to a
@@ -32,6 +33,8 @@ export type GraphEdgeData = {
   /** Absent on inferred edges, which stay unlabelled. */
   label?: string;
   kind: "stated" | "inferred";
+  /** The record behind a stated edge; absent on inferred ones, which have none. */
+  relationshipId?: string;
   /** This edge's place among the edges joining the same pair, and how many. */
   spreadIndex: number;
   spreadCount: number;
@@ -136,6 +139,8 @@ export function GraphFloatingEdge({
 }: EdgeProps<GraphFloatingEdgeType>) {
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
+  const actions = useGraphEdgeActions();
+  const relationshipId = data?.relationshipId;
 
   // Mid-delete, or before a node is in the store, there is nothing to join.
   if (!sourceNode || !targetNode) return null;
@@ -182,12 +187,31 @@ export function GraphFloatingEdge({
       {data?.label ? (
         <EdgeLabelRenderer>
           <div
-            className="pointer-events-none absolute rounded bg-surface px-1 text-[10px] text-ink-muted"
+            className="pointer-events-none absolute"
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
             }}
           >
-            {data.label}
+            {/*
+              The words on the line are where a GM looks to correct them, so
+              they are the way in rather than a menu somewhere else. Inferred
+              edges have no label and nothing to edit.
+            */}
+            {relationshipId && actions ? (
+              <button
+                type="button"
+                data-testid="edge-label"
+                title="Rename or remove this connection"
+                onClick={() => actions.editRelationship(relationshipId)}
+                className="pointer-events-auto cursor-pointer rounded bg-surface px-1 text-[10px] text-ink-muted transition-colors hover:text-ink"
+              >
+                {data.label}
+              </button>
+            ) : (
+              <span className="rounded bg-surface px-1 text-[10px] text-ink-muted">
+                {data.label}
+              </span>
+            )}
           </div>
         </EdgeLabelRenderer>
       ) : null}

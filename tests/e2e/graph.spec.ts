@@ -780,6 +780,147 @@ test("two links between one pair stay apart whichever way they are drawn", async
     .toBe("apart");
 });
 
+/** Draws one relationship and names it. */
+async function drawRelationship(
+  page: Page,
+  from: Locator,
+  to: Locator,
+  label: string,
+) {
+  await connect(page, from, to);
+  const dialog = page.getByRole("dialog", { name: "Name this relationship" });
+  await dialog.getByLabel("How are they connected?").fill(label);
+  await dialog.getByTestId("confirm-relationship").click();
+  await expect(dialog).toBeHidden();
+}
+
+/** Marrow and Greyhaven, joined by one named relationship. */
+async function oneRelationship(page: Page, label = "owns") {
+  await twoEntities(page);
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  await settledNodeTransform(marrow);
+  await settledNodeTransform(greyhaven);
+  await drawRelationship(page, marrow, greyhaven, label);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+  return { marrow, greyhaven };
+}
+
+/*
+ * A first guess at how two entities are connected is often wrong, and until
+ * now there was no way to change it or take it back.
+ */
+test("the label on a line opens it for editing, already filled in", async ({
+  page,
+}) => {
+  await oneRelationship(page, "owns");
+
+  await content(page).getByTestId("edge-label").click();
+
+  const dialog = page.getByRole("dialog", { name: "Edit this relationship" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("How are they connected?")).toHaveValue("owns");
+});
+
+test("renaming a connection changes what the line says", async ({ page }) => {
+  await oneRelationship(page, "owns");
+
+  await content(page).getByTestId("edge-label").click();
+  const dialog = page.getByRole("dialog", { name: "Edit this relationship" });
+  await dialog.getByLabel("How are they connected?").fill("works in");
+  await dialog.getByTestId("confirm-relationship").click();
+
+  await expect(content(page).getByText("works in")).toBeVisible();
+  await expect(content(page).getByText("owns")).toHaveCount(0);
+  // Renaming is not a second relationship.
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+});
+
+test("a connection can be removed, and put back again", async ({ page }) => {
+  await oneRelationship(page, "owns");
+
+  await content(page).getByTestId("edge-label").click();
+  await page
+    .getByRole("dialog", { name: "Edit this relationship" })
+    .getByTestId("remove-relationship")
+    .click();
+
+  await expect(page.locator(".react-flow__edge")).toHaveCount(0);
+
+  // The only way back: the app has no undo of its own.
+  const toast = page.getByRole("status");
+  await expect(toast).toContainText("owns");
+  await toast.getByTestId("undo-remove").click();
+
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+  await expect(content(page).getByText("owns")).toBeVisible();
+});
+
+/**
+ * A point partway along the first edge, in screen coordinates.
+ *
+ * Not the midpoint: that is where the label sits, and the label is a button.
+ * Clicking the middle of a line opens it for editing rather than selecting it,
+ * which is the intended behaviour and not what this test is about.
+ */
+async function pointAlongEdge(page: Page, fraction: number) {
+  return page.evaluate((f) => {
+    const path = document.querySelector(
+      ".react-flow__edge-path",
+    ) as SVGPathElement | null;
+    if (!path) throw new Error("no edge on the canvas");
+    const local = path.getPointAtLength(path.getTotalLength() * f);
+    const screen = path.getScreenCTM();
+    if (!screen) throw new Error("edge is not rendered");
+    const point = new DOMPoint(local.x, local.y).matrixTransform(screen);
+    return { x: point.x, y: point.y };
+  }, fraction);
+}
+
+test("a selected line is removed by the Delete key", async ({ page }) => {
+  await oneRelationship(page, "owns");
+
+  const on = await pointAlongEdge(page, 0.25);
+  await page.mouse.click(on.x, on.y);
+  await page.keyboard.press("Delete");
+
+  await expect(page.locator(".react-flow__edge")).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("owns");
+});
+
+/*
+ * The map draws entities; it does not own them. Deleting one here would
+ * destroy the entity and everything written about it.
+ */
+test("the Delete key does not remove an entity from the map", async ({
+  page,
+}) => {
+  await oneRelationship(page, "owns");
+
+  /*
+   * Everything at once, by rubber band. Clicking a node opens its page, so a
+   * box selection is the way a GM can end up with nodes selected and a finger
+   * on Delete.
+   */
+  const pane = await page.locator(".react-flow").boundingBox();
+  if (!pane) throw new Error("the map is not on screen");
+  await page.keyboard.down("Shift");
+  await page.mouse.move(pane.x + 4, pane.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(pane.x + pane.width - 4, pane.y + pane.height - 4, {
+    steps: 20,
+  });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+
+  await page.keyboard.press("Delete");
+
+  // The line goes, because the GM wrote it. The entities stay, because
+  // deleting one would take everything written about it along too.
+  await expect(page.locator(".react-flow__edge")).toHaveCount(0);
+  await expect(graphNodes(page)).toHaveCount(2);
+});
+
 test("abandoning the dialog records nothing", async ({ page }) => {
   await twoEntities(page);
 

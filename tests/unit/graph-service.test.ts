@@ -101,6 +101,8 @@ describe("combining stated and inferred edges", () => {
         targetEntityId: "greyhaven",
         kind: "stated",
         label: "works in",
+        // The record behind the edge, so the map can remove or relabel it.
+        relationshipId: "marrow->greyhaven",
       },
     ]);
   });

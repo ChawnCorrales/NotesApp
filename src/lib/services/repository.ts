@@ -1410,8 +1410,56 @@ export async function createRelationship({
   return relationship;
 }
 
-export async function deleteRelationship(id: ID): Promise<void> {
+/**
+ * Removes a relationship, handing back what was removed.
+ *
+ * The record comes back so the caller can offer to put it right again. The map
+ * deletes on a single keypress, and without a way back that is a sharp edge on
+ * canon the GM wrote by hand.
+ */
+export async function deleteRelationship(id: ID): Promise<Relationship | null> {
+  const existing = (await db.relationships.get(id)) ?? null;
   await db.relationships.delete(id);
+  return existing;
+}
+
+/**
+ * Puts a deleted relationship back exactly as it was, id included.
+ *
+ * Re-creating it would mint a new id, which is the wrong answer for undo:
+ * anything still holding the old one — a selection, a pending edit — would be
+ * pointing at a record that no longer exists.
+ */
+export async function restoreRelationship(
+  relationship: Relationship,
+): Promise<void> {
+  await db.relationships.put(relationship);
+}
+
+/** Changes a relationship's label, or which entities it joins. */
+export async function updateRelationship(
+  id: ID,
+  patch: Partial<
+    Pick<
+      Relationship,
+      "relationshipType" | "description" | "sourceEntityId" | "targetEntityId"
+    >
+  >,
+): Promise<void> {
+  const next = { ...patch };
+  if (typeof next.relationshipType === "string") {
+    // Same fallback createRelationship applies, so an emptied label does not
+    // leave a nameless edge behind.
+    next.relationshipType = next.relationshipType.trim() || "related to";
+  }
+  if (
+    next.sourceEntityId &&
+    next.targetEntityId &&
+    next.sourceEntityId === next.targetEntityId
+  ) {
+    return;
+  }
+  await db.relationships.update(id, next);
 }
 
 /* ------------------------------------------------------------------ tasks */

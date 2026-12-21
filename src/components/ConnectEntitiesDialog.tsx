@@ -12,6 +12,11 @@
  * Blank is allowed, because refusing to record a connection the GM has just
  * drawn is worse than recording it vaguely. createRelationship files those as
  * "related to".
+ *
+ * The same dialog edits one afterwards. A first guess at how two entities are
+ * connected is often wrong, and the place a GM looks to correct it is the words
+ * on the line — so the label opens this, already filled in, with the way to
+ * remove the connection kept here too rather than hidden behind a keypress.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -21,6 +26,10 @@ interface Props {
   targetName: string;
   onConfirm: (relationshipType: string) => void;
   onClose: () => void;
+  /** Pre-fills the field; editing an existing relationship rather than naming a new one. */
+  initialValue?: string;
+  /** Offered only when editing. Its absence is what makes this a create dialog. */
+  onRemove?: () => void;
 }
 
 export function ConnectEntitiesDialog({
@@ -28,9 +37,12 @@ export function ConnectEntitiesDialog({
   targetName,
   onConfirm,
   onClose,
+  initialValue = "",
+  onRemove,
 }: Props) {
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(initialValue);
   const input = useRef<HTMLInputElement>(null);
+  const editing = onRemove !== undefined;
 
   useEffect(() => {
     input.current?.focus();
@@ -57,12 +69,14 @@ export function ConnectEntitiesDialog({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Name this relationship"
+        aria-label={
+          editing ? "Edit this relationship" : "Name this relationship"
+        }
         className="w-full max-w-lg rounded-lg border border-strong bg-raised shadow-2xl"
       >
         <div className="border-b border-hair px-5 py-4">
           <p className="mb-1 text-xs uppercase tracking-wider text-ink-faint">
-            New relationship
+            {editing ? "Relationship" : "New relationship"}
           </p>
           <p className="text-sm text-ink-muted">
             <span className="text-ink">{sourceName}</span>
@@ -99,7 +113,19 @@ export function ConnectEntitiesDialog({
           </p>
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-hair px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-hair px-5 py-3">
+          {onRemove ? (
+            /* Left of the divider, away from Save, because it is the one
+               action here that throws something away. */
+            <button
+              type="button"
+              data-testid="remove-relationship"
+              onClick={onRemove}
+              className="mr-auto rounded border border-hair px-3 py-1 text-sm text-ink-faint transition-colors hover:border-blood hover:text-blood"
+            >
+              Remove
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onClose}
@@ -113,7 +139,7 @@ export function ConnectEntitiesDialog({
             onClick={() => onConfirm(value)}
             className="rounded border border-candle px-3 py-1 text-sm text-candle transition-colors hover:bg-candle/10"
           >
-            Add
+            {editing ? "Save" : "Add"}
           </button>
         </div>
       </div>

@@ -10,13 +10,7 @@
  * inference, not canon (§32).
  */
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -34,13 +28,19 @@ import "@xyflow/react/dist/style.css";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   createRelationship,
+  deleteRelationship,
   getCampaignGraph,
+  restoreRelationship,
   traverse,
+  updateRelationship,
   type CampaignGraph,
 } from "@/lib/services";
+import type { Relationship } from "@/lib/db/types";
 import { ConnectEntitiesDialog } from "./ConnectEntitiesDialog";
+import { UndoToast } from "./UndoToast";
+import { GraphEdgeActionsProvider } from "./graph-edge-context";
 import { GraphEntityNode, NODE_RING } from "./GraphEntityNode";
-import { GraphFloatingEdge } from "./GraphFloatingEdge";
+import { GraphFloatingEdge, type GraphEdgeData } from "./GraphFloatingEdge";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 
@@ -124,6 +124,17 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
     target: string;
   } | null>(null);
 
+  /** The relationship whose label the GM has opened for editing. */
+  const [editing, setEditing] = useState<string | null>(null);
+
+  /**
+   * What was just removed, and the offer to put it back.
+   *
+   * Held as the records themselves rather than their ids: they no longer exist
+   * in the database, so the rows are the only copy left.
+   */
+  const [removed, setRemoved] = useState<Relationship[] | null>(null);
+
   const handleConnect = useCallback((connection: Connection) => {
     const { source, target } = connection;
     // A self-connection is the one thing createRelationship refuses outright,
@@ -131,6 +142,38 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
     if (!source || !target || source === target) return;
     setPending({ source, target });
   }, []);
+
+  /**
+   * Removes the relationships behind the deleted edges, keeping the records.
+   *
+   * React Flow has already taken the edges off the canvas by the time this
+   * runs; the live query then agrees a moment later. Inferred edges have no
+   * record to remove, and are filtered out rather than silently ignored.
+   */
+  const handleEdgesDelete = useCallback(async (deleted: Edge[]) => {
+    const ids = deleted
+      .map((edge) => (edge.data as GraphEdgeData | undefined)?.relationshipId)
+      .filter((id): id is string => typeof id === "string");
+    if (ids.length === 0) return;
+
+    const gone = await Promise.all(ids.map((id) => deleteRelationship(id)));
+    const kept = gone.filter((r): r is Relationship => r !== null);
+    if (kept.length > 0) setRemoved(kept);
+  }, []);
+
+  const handleUndoRemove = useCallback(async () => {
+    if (!removed) return;
+    await Promise.all(removed.map((r) => restoreRelationship(r)));
+    setRemoved(null);
+  }, [removed]);
+
+  const editRelationship = useCallback(
+    (relationshipId: string) => setEditing(relationshipId),
+    [],
+  );
+
+  /** Stable, so edges are not told their actions changed on every render. */
+  const edgeActions = useMemo(() => ({ editRelationship }), [editRelationship]);
 
   /**
    * Two things can set the focus: navigation, via the entity page's "Show in
@@ -264,6 +307,12 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
         id: entity.id,
         position: positions.get(entity.id) ?? { x: 0, y: 0 },
         type: "entity",
+        /*
+         * The map draws entities; it does not own them. Letting Delete remove
+         * a node here would quietly destroy an entity and everything written
+         * about it, which is a decision that belongs on its own page.
+         */
+        deletable: false,
         data: { label, color },
         // Declared rather than measured. React Flow keeps a node
         // `visibility: hidden` until its ResizeObserver reports a size, and
@@ -321,12 +370,18 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
 
       return {
         /*
-         * Indexed, because the pair alone is not unique. A GM may state that
-         * Marrow works in Greyhaven *and* owns it; both are real, and keying
-         * on the pair collapsed them onto one id, which React Flow treats as
-         * the same edge.
+         * A stated edge is named after the relationship it draws, so the id
+         * survives the list being reordered and says which record to act on
+         * when the GM removes, relabels or re-points it.
+         *
+         * Inferred edges have no record behind them, so they keep a positional
+         * id. Indexed, because the pair alone is not unique: a GM may state
+         * that Marrow works in Greyhaven *and* owns it, and keying on the pair
+         * collapsed both onto one id, which React Flow treats as one edge.
          */
-        id: `${edge.kind}-${edge.sourceEntityId}-${edge.targetEntityId}-${index}`,
+        id: edge.relationshipId
+          ? `stated-${edge.relationshipId}`
+          : `${edge.kind}-${edge.sourceEntityId}-${edge.targetEntityId}-${index}`,
         source: edge.sourceEntityId,
         target: edge.targetEntityId,
         type: "floating",
@@ -335,12 +390,19 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
               data: {
                 label: edge.label,
                 kind: "stated" as const,
+                relationshipId: edge.relationshipId,
                 spreadIndex,
                 spreadCount: total.get(pair) ?? 1,
               },
               style: { stroke: "var(--accent-candle)" },
             }
           : {
+              /*
+               * Nothing to remove: an inferred edge is an observation about
+               * which notes mention what, not something the GM wrote. It
+               * disappears when the writing stops implying it.
+               */
+              deletable: false,
               data: {
                 kind: "inferred" as const,
                 spreadIndex,
@@ -354,6 +416,23 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
       };
     });
   }, [graph, visibleEntities, showCoOccurrence]);
+
+  /**
+   * Looked up rather than copied into state when the dialog opens, so an edit
+   * made elsewhere while it is open is not quietly overwritten by a stale copy.
+   */
+  const editingEdge = useMemo(() => {
+    if (!editing) return null;
+    const edge = graph.edges.find((e) => e.relationshipId === editing);
+    if (!edge) return null;
+    const nameOf = (id: string) =>
+      entities.find((e) => e.id === id)?.name ?? "this entity";
+    return {
+      label: edge.label ?? "",
+      sourceName: nameOf(edge.sourceEntityId),
+      targetName: nameOf(edge.targetEntityId),
+    };
+  }, [editing, graph, entities]);
 
   /**
    * The nodes React Flow actually renders.
@@ -582,62 +661,78 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
         )}
       </div>
 
-      <div className="flex-1">
-        <ReactFlow
-          /**
-           * Controlled, with React Flow's own change handlers wired up.
-           *
-           * React Flow measures each node and writes the result back through
-           * `onNodesChange`; driving `nodes` as a controlled prop without that
-           * handler means the measurement is discarded and every node stays
-           * `visibility: hidden` forever. Passing the handler is what makes the
-           * controlled form safe, and the nodes above also declare their own
-           * width and height, so nothing depends on the measurement landing.
-           *
-           * This replaced a `key` that remounted the whole canvas whenever the
-           * graph's contents changed — which threw away the GM's pan, zoom and
-           * dragged nodes every time they renamed an entity or toggled a filter.
-           */
-          nodes={renderedNodes}
-          edges={renderedEdges}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onNodeDrag={handleNodeDrag}
-          onNodeDragStop={handleNodeDragStop}
-          onConnectStart={beginGesture}
-          onConnectEnd={endGesture}
-          onConnect={handleConnect}
-          nodeTypes={NODE_TYPES}
-          edgeTypes={EDGE_TYPES}
-          /*
-           * Loose, so a drag joins two entities whichever end the GM started
-           * from. Strict would require them to leave a source and arrive at a
-           * target, which is a distinction the map does not make: a
-           * relationship here is between two entities, not from one to one.
-           */
-          connectionMode={ConnectionMode.Loose}
-          /*
-           * Raised from the default 20. This is how close the pointer has to
-           * get before a connection snaps to a node, and the whole point of
-           * the exercise is to stop asking for precision.
-           */
-          connectionRadius={60}
-          minZoom={0.1}
-          proOptions={{ hideAttribution: false }}
-          /*
-           * Only an actual click. A connection the GM started on the border
-           * and abandoned, or a node they nudged, both end as a click on the
-           * node — and navigating away from the map in the middle of drawing a
-           * relationship is the worst possible answer to a near miss.
-           */
-          onNodeClick={(_event, node) => {
-            if (gesturing.current) return;
-            navigate({ kind: "entity", entityId: node.id });
-          }}
-        >
-          <Background color="var(--border-hair)" gap={28} />
-          <Controls showInteractive={false} />
-        </ReactFlow>
+      <div className="relative flex-1">
+        <GraphEdgeActionsProvider value={edgeActions}>
+          <ReactFlow
+            /**
+             * Controlled, with React Flow's own change handlers wired up.
+             *
+             * React Flow measures each node and writes the result back through
+             * `onNodesChange`; driving `nodes` as a controlled prop without that
+             * handler means the measurement is discarded and every node stays
+             * `visibility: hidden` forever. Passing the handler is what makes the
+             * controlled form safe, and the nodes above also declare their own
+             * width and height, so nothing depends on the measurement landing.
+             *
+             * This replaced a `key` that remounted the whole canvas whenever the
+             * graph's contents changed — which threw away the GM's pan, zoom and
+             * dragged nodes every time they renamed an entity or toggled a filter.
+             */
+            nodes={renderedNodes}
+            edges={renderedEdges}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onNodeDrag={handleNodeDrag}
+            onNodeDragStop={handleNodeDragStop}
+            onEdgesDelete={(deleted) => void handleEdgesDelete(deleted)}
+            deleteKeyCode={["Delete", "Backspace"]}
+            onConnectStart={beginGesture}
+            onConnectEnd={endGesture}
+            onConnect={handleConnect}
+            nodeTypes={NODE_TYPES}
+            edgeTypes={EDGE_TYPES}
+            /*
+             * Loose, so a drag joins two entities whichever end the GM started
+             * from. Strict would require them to leave a source and arrive at a
+             * target, which is a distinction the map does not make: a
+             * relationship here is between two entities, not from one to one.
+             */
+            connectionMode={ConnectionMode.Loose}
+            /*
+             * Raised from the default 20. This is how close the pointer has to
+             * get before a connection snaps to a node, and the whole point of
+             * the exercise is to stop asking for precision.
+             */
+            connectionRadius={60}
+            minZoom={0.1}
+            proOptions={{ hideAttribution: false }}
+            /*
+             * Only an actual click. A connection the GM started on the border
+             * and abandoned, or a node they nudged, both end as a click on the
+             * node — and navigating away from the map in the middle of drawing a
+             * relationship is the worst possible answer to a near miss.
+             */
+            onNodeClick={(_event, node) => {
+              if (gesturing.current) return;
+              navigate({ kind: "entity", entityId: node.id });
+            }}
+          >
+            <Background color="var(--border-hair)" gap={28} />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </GraphEdgeActionsProvider>
+
+        {removed && (
+          <UndoToast
+            message={
+              removed.length === 1
+                ? `Removed “${removed[0].relationshipType}”.`
+                : `Removed ${removed.length} connections.`
+            }
+            onUndo={() => void handleUndoRemove()}
+            onDismiss={() => setRemoved(null)}
+          />
+        )}
       </div>
 
       {pending && (
@@ -659,6 +754,26 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
               });
             }
             setPending(null);
+          }}
+        />
+      )}
+
+      {editing && editingEdge && (
+        <ConnectEntitiesDialog
+          sourceName={editingEdge.sourceName}
+          targetName={editingEdge.targetName}
+          initialValue={editingEdge.label}
+          onClose={() => setEditing(null)}
+          onConfirm={(relationshipType) => {
+            void updateRelationship(editing, { relationshipType });
+            setEditing(null);
+          }}
+          onRemove={() => {
+            void (async () => {
+              const gone = await deleteRelationship(editing);
+              if (gone) setRemoved([gone]);
+            })();
+            setEditing(null);
           }}
         />
       )}
