@@ -309,7 +309,18 @@ export function GraphFloatingEdge({
 
   return (
     <>
-      <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} />
+      {/*
+        Thickened rather than recoloured when selected. The colour already
+        carries meaning here — solid candle for what the GM stated, dashed grey
+        for what the notes merely imply — and a selected edge is still both of
+        those things.
+      */}
+      <BaseEdge
+        id={id}
+        path={path}
+        markerEnd={markerEnd}
+        style={selected ? { ...style, strokeWidth: 3 } : style}
+      />
 
       {grips
         ? (

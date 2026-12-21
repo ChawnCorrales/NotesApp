@@ -57,6 +57,19 @@ const NODE_HEIGHT = 32 + NODE_RING * 2;
 const NODE_TYPES = { entity: GraphEntityNode };
 const EDGE_TYPES = { floating: GraphFloatingEdge };
 
+/*
+ * What counts as shaking a node.
+ *
+ * A shake is a drag that keeps changing its mind: several reversals in
+ * direction, close together, each one a real movement rather than a tremor.
+ * Set loosely enough to be easy on purpose and tight enough not to happen by
+ * accident while arranging the map — which matters, because the map is now
+ * something a GM rearranges by hand.
+ */
+const SHAKE_WINDOW_MS = 700;
+const SHAKE_MIN_STEP = 4;
+const SHAKE_REVERSALS = 4;
+
 /** Breathing room between the graph's bounding box and the canvas edge. */
 const GRAPH_MARGIN = 60;
 
@@ -516,12 +529,59 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
     }, 0);
   }, []);
 
+  /** Recent horizontal movement of the node being dragged. */
+  const wobble = useRef<{ id: string; at: Array<{ t: number; x: number }> }>({
+    id: "",
+    at: [],
+  });
+
+  /**
+   * Selects everything attached to a node when the GM shakes it.
+   *
+   * Selects rather than deletes. Shaking is a gesture nobody can perform
+   * precisely, dragging nodes is now a normal thing to do on this map, and the
+   * app has no undo beyond the toast — so a shake that went off by accident
+   * would otherwise take a handful of stated relationships with it. Selected,
+   * the GM sees what they are about to lose, and Delete is one more key.
+   */
+  const noticeShake = useCallback((node: Node) => {
+    const now = performance.now();
+    const track = wobble.current;
+    if (track.id !== node.id) {
+      wobble.current = { id: node.id, at: [] };
+    }
+    const at = wobble.current.at;
+    at.push({ t: now, x: node.position.x });
+    while (at.length > 0 && now - at[0].t > SHAKE_WINDOW_MS) at.shift();
+
+    let reversals = 0;
+    let heading = 0;
+    for (let i = 1; i < at.length; i++) {
+      const step = at[i].x - at[i - 1].x;
+      if (Math.abs(step) < SHAKE_MIN_STEP) continue;
+      const way = Math.sign(step);
+      if (heading !== 0 && way !== heading) reversals++;
+      heading = way;
+    }
+    if (reversals < SHAKE_REVERSALS) return;
+
+    // Consumed, so one long shake is one selection rather than a stream.
+    wobble.current = { id: node.id, at: [] };
+    setRenderedEdges((current) =>
+      current.map((edge) => ({
+        ...edge,
+        selected: edge.source === node.id || edge.target === node.id,
+      })),
+    );
+  }, [setRenderedEdges]);
+
   const handleNodeDrag = useCallback(
     (_event: MouseEvent | TouchEvent, node: Node) => {
       gesturing.current = true;
       pinned.current.set(node.id, node.position);
+      noticeShake(node);
     },
-    [],
+    [noticeShake],
   );
 
   const handleNodeDragStop = useCallback(

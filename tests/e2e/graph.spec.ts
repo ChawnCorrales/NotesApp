@@ -1008,6 +1008,102 @@ test("an end dropped on the far end of its own line changes nothing", async ({
   await expect(graphNodes(page)).toHaveCount(2);
 });
 
+/** Grabs a node by the middle and waggles it side to side. */
+async function shake(page: Page, node: Locator) {
+  const box = await node.boundingBox();
+  if (!box) throw new Error("node is not on the canvas");
+  const midX = box.x + box.width / 2;
+  const midY = box.y + box.height / 2;
+
+  await page.mouse.move(midX, midY);
+  await page.mouse.down();
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.move(midX + (i % 2 === 0 ? 60 : -60), midY, { steps: 3 });
+  }
+  await page.mouse.up();
+}
+
+/*
+ * Shaking selects rather than deletes. The gesture cannot be performed
+ * precisely, dragging nodes is a normal thing to do on this map, and the only
+ * way back from a deletion is a toast that times out — so a shake that goes
+ * off by accident must not cost the GM anything.
+ */
+test("shaking a node selects everything attached to it", async ({ page }) => {
+  await threeEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  const court = graphNodes(page).filter({ hasText: "Hollow Court" });
+  for (const n of [marrow, greyhaven, court]) await settledNodeTransform(n);
+
+  await drawRelationship(page, marrow, greyhaven, "owns");
+  await drawRelationship(page, court, greyhaven, "besieges");
+  await expect(page.locator(".react-flow__edge")).toHaveCount(2);
+
+  await shake(page, marrow);
+
+  /*
+   * Marrow's line, and only Marrow's. Checked by id rather than by label text:
+   * labels live in React Flow's own label layer, a separate subtree from the
+   * edge, so they are not findable from inside it.
+   */
+  await expect(page.locator(".react-flow__edge.selected")).toHaveCount(1);
+  const marrowId = await marrow.getAttribute("data-id");
+  await expect(
+    page.locator(`.react-flow__edge.selected[aria-label*="${marrowId}"]`),
+  ).toHaveCount(1);
+
+  // Nothing has gone yet; the shake only points.
+  await expect(page.locator(".react-flow__edge")).toHaveCount(2);
+  await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+test("shaking then pressing Delete clears that node's connections", async ({
+  page,
+}) => {
+  await threeEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  const court = graphNodes(page).filter({ hasText: "Hollow Court" });
+  for (const n of [marrow, greyhaven, court]) await settledNodeTransform(n);
+
+  await drawRelationship(page, greyhaven, marrow, "houses");
+  await drawRelationship(page, court, marrow, "hunts");
+  await drawRelationship(page, court, greyhaven, "besieges");
+  await expect(page.locator(".react-flow__edge")).toHaveCount(3);
+
+  await shake(page, marrow);
+  await expect(page.locator(".react-flow__edge.selected")).toHaveCount(2);
+  await page.keyboard.press("Delete");
+
+  // The two touching Marrow go; the one between the other pair stays.
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+  await expect(content(page).getByText("besieges")).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("2 connections");
+
+  // And the whole lot comes back.
+  await page.getByTestId("undo-remove").click();
+  await expect(page.locator(".react-flow__edge")).toHaveCount(3);
+});
+
+/* Arranging the map must not look like a shake. */
+test("dragging a node across the map selects nothing", async ({ page }) => {
+  const { marrow } = await oneRelationship(page, "owns");
+
+  const box = await marrow.boundingBox();
+  if (!box) throw new Error("Marrow is not on the canvas");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 220, box.y + box.height / 2 - 140, {
+    steps: 25,
+  });
+  await page.mouse.up();
+
+  await expect(page.locator(".react-flow__edge.selected")).toHaveCount(0);
+});
+
 test("abandoning the dialog records nothing", async ({ page }) => {
   await twoEntities(page);
 
