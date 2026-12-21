@@ -29,6 +29,7 @@ import {
   DRAG_SECTION,
 } from "@/lib/dnd";
 import { accentVar } from "@/lib/theme/palette";
+import { useReorderAnimation } from "./reorder-animation";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 import { ImportMarkdown } from "./ImportMarkdown";
@@ -55,6 +56,16 @@ export function Sidebar() {
    */
   const [movingSection, setMovingSection] = useState<string | null>(null);
   const [sectionTarget, setSectionTarget] = useState<string | null>(null);
+
+  /*
+   * The sections slide to their new places rather than jumping.
+   *
+   * Reordering is now a drag, and a drag that ends in a redrawn list makes the
+   * GM check what they just did. Watching the row travel answers that without
+   * being read.
+   */
+  const sectionOrder = entityTypes.map((type) => type.id).join();
+  const placeSection = useReorderAnimation(sectionOrder);
 
   const clearSectionDrag = useCallback(() => {
     setMovingSection(null);
@@ -222,6 +233,7 @@ export function Sidebar() {
               return (
                 <button
                   key={type.id}
+                  ref={placeSection(type.id)}
                   type="button"
                   data-testid="sidebar-section"
                   data-section-name={type.name}

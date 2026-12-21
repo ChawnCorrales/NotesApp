@@ -21,6 +21,7 @@ import {
 import type { EntityType } from "@/lib/db/types";
 import { carries, DRAG_SECTION } from "@/lib/dnd";
 import { THEME_KEYS } from "@/lib/theme/palette";
+import { useReorderAnimation } from "./reorder-animation";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 
@@ -52,6 +53,13 @@ export function CampaignCanon({ onQuickNote }: { onQuickNote: () => void }) {
   );
 
   const hiddenCount = entityTypes.filter((t) => t.hidden).length;
+
+  /*
+   * The cards slide to their new places rather than jumping. Reordering here
+   * is a drag or a pair of arrow buttons, and both leave the GM checking a
+   * redrawn grid to see what they just did.
+   */
+  const placeCard = useReorderAnimation(visible.map((t) => t.id).join());
 
   /**
    * Moves a section, by drag or by keyboard.
@@ -166,7 +174,7 @@ export function CampaignCanon({ onQuickNote }: { onQuickNote: () => void }) {
 
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-4">
         {visible.map((type, index) => (
-          <li key={type.id}>
+          <li key={type.id} ref={placeCard(type.id)}>
             <SectionCard
               type={type}
               count={counts.get(type.id) ?? 0}
