@@ -10,17 +10,27 @@
  * inference, not canon (§32).
  */
 
-import { useCallback, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Background,
   Controls,
   ReactFlow,
+  ReactFlowProvider,
+  useEdgesState,
+  useNodesState,
+  useReactFlow,
   type Edge,
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useLiveQuery } from "dexie-react-hooks";
-import { getCampaignGraph, type CampaignGraph } from "@/lib/services";
+import { getCampaignGraph, traverse, type CampaignGraph } from "@/lib/services";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 
@@ -59,12 +69,22 @@ function layout(
   return positions;
 }
 
-export function GraphView() {
+function GraphViewInner() {
   const { campaign, entities, entityTypes, typeById } = useCampaign();
   const { navigate } = useNavigation();
 
   const [hiddenTypes, setHiddenTypes] = useState<Set<string>>(new Set());
   const [showCoOccurrence, setShowCoOccurrence] = useState(true);
+  /**
+   * The entity the map is focused on, and how far out to follow it.
+   *
+   * The PRD's own example (§17) is "show only entities within two relationship
+   * hops of Marrow", and two is the default for the reason it is the example:
+   * one hop is usually too little to be interesting and three is usually most
+   * of the campaign again.
+   */
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [hops, setHops] = useState(2);
 
   const campaignId = campaign?.id;
 
@@ -84,11 +104,45 @@ export function GraphView() {
     { edges: [] } as CampaignGraph,
   );
 
-  const visibleEntities = useMemo(
-    () => entities.filter((e) => !hiddenTypes.has(e.entityTypeId)),
-    [entities, hiddenTypes],
+  /**
+   * Entities within `hops` of the focused one, or null when unfocused.
+   *
+   * Computed with `traverse` over the graph already in hand rather than
+   * `getNeighbourhood`, which would ask the database the same question again.
+   * The two are the same walk; the service version exists so a future HTTP
+   * client can ask for a neighbourhood without downloading the whole graph.
+   *
+   * The walk runs over *all* edges, not the visible ones: hiding Locations
+   * should not silently break the path between two Characters that runs
+   * through one. Category filters apply to the result, not to the search.
+   */
+  const focusedIds = useMemo(() => {
+    if (!focusId) return null;
+    return new Set(traverse(graph.edges, focusId, hops));
+  }, [graph.edges, focusId, hops]);
+
+  const focusedEntity = useMemo(
+    () => (focusId ? entities.find((e) => e.id === focusId) : undefined),
+    [entities, focusId],
   );
 
+  /**
+   * Focusing on something that has since been deleted would show an empty map
+   * with no way to tell why, so the focus is dropped instead.
+   */
+  const activeFocus = focusedEntity ? focusedIds : null;
+
+  const visibleEntities = useMemo(
+    () =>
+      entities
+        // The thing you focused on is always shown, even if its category is
+        // hidden. Asking for Marrow and being shown everything around him
+        // except Marrow reads as a bug, and the focus was the later and more
+        // specific instruction.
+        .filter((e) => e.id === focusId || !hiddenTypes.has(e.entityTypeId))
+        .filter((e) => !activeFocus || activeFocus.has(e.id)),
+    [entities, hiddenTypes, activeFocus, focusId],
+  );
   const nodes = useMemo<Node[]>(() => {
     const byType = new Map<string, string[]>();
     for (const entity of visibleEntities) {
@@ -195,14 +249,67 @@ export function GraphView() {
       }));
   }, [graph, visibleEntities, showCoOccurrence]);
 
-  /** Changes whenever the rendered graph differs — including entity renames. */
-  const graphKey = useMemo(
-    () =>
-      `${nodes.map((n) => `${n.id}:${String(n.data.label)}`).join("|")}#${edges
-        .map((e) => e.id)
-        .join("|")}`,
-    [nodes, edges],
+  /**
+   * The nodes React Flow actually renders.
+   *
+   * Held as state rather than passed straight through, because React Flow
+   * writes back to it: node drags and its own measurement pass both arrive as
+   * changes. `nodes` above is the graph as the data says it should look; this
+   * is that, plus whatever the GM has since done to it by hand.
+   */
+  const [renderedNodes, setRenderedNodes, onNodesChange] = useNodesState(nodes);
+  const [renderedEdges, setRenderedEdges, onEdgesChange] = useEdgesState(edges);
+
+  /**
+   * Positions the GM chose by dragging, which survive a recomputed layout.
+   *
+   * The ring layout is a function of which entities are visible, so hiding a
+   * category or focusing moves every node. A node the GM moved deliberately is
+   * a later and more specific instruction than the layout's opinion, so it
+   * stays where they put it while it remains on the map; everything else
+   * re-rings around it.
+   */
+  const pinned = useRef(new Map<string, { x: number; y: number }>());
+
+  const handleNodeDragStop = useCallback(
+    (_event: MouseEvent | TouchEvent, node: Node) => {
+      pinned.current.set(node.id, node.position);
+    },
+    [],
   );
+
+  useEffect(() => {
+    setRenderedNodes(
+      nodes.map((node) => {
+        const held = pinned.current.get(node.id);
+        return held ? { ...node, position: held } : node;
+      }),
+    );
+  }, [nodes, setRenderedNodes]);
+
+  useEffect(() => {
+    setRenderedEdges(edges);
+  }, [edges, setRenderedEdges]);
+
+  /**
+   * Reframe only when the map changes what it is *of*.
+   *
+   * Focus and hop count replace the subject, and the recomputed layout starts
+   * near the origin — so a GM who had panned elsewhere would be left staring at
+   * blank canvas. Category filters only subtract from the same map and renames
+   * change nothing spatial, so neither disturbs the viewport.
+   */
+  const { fitView } = useReactFlow();
+  const framed = useRef(false);
+
+  useEffect(() => {
+    if (!framed.current) {
+      // The first layout already frames itself, from GRAPH_MARGIN.
+      framed.current = true;
+      return;
+    }
+    void fitView({ padding: 0.2, duration: 220 });
+  }, [focusId, hops, fitView]);
 
   const toggleType = useCallback((typeId: string) => {
     setHiddenTypes((prev) => {
@@ -253,21 +360,97 @@ export function GraphView() {
         </label>
       </div>
 
+      {/*
+        Focus is its own row rather than another chip among the category
+        filters. Hiding a category subtracts from the map; focusing replaces
+        what the map is *of*, and reading as the same kind of control would
+        make that hard to notice.
+      */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-hair px-6 py-2 text-xs">
+        <label className="flex items-center gap-2 text-ink-muted">
+          Focus on
+          <select
+            value={focusId ?? ""}
+            aria-label="Focus on an entity"
+            onChange={(e) => setFocusId(e.target.value || null)}
+            className="rounded border border-hair bg-surface px-2 py-1 text-xs text-ink-muted"
+          >
+            <option value="">the whole campaign</option>
+            {entities
+              .slice()
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name}
+                </option>
+              ))}
+          </select>
+        </label>
+
+        {focusedEntity && (
+          <>
+            <span className="text-ink-faint">within</span>
+            <div className="flex items-center gap-1">
+              {[1, 2, 3].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  data-testid={`hops-${n}`}
+                  aria-pressed={hops === n}
+                  onClick={() => setHops(n)}
+                  className={`rounded border px-2 py-0.5 transition-colors ${
+                    hops === n
+                      ? "border-candle text-candle"
+                      : "border-hair text-ink-faint hover:text-ink"
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <span className="text-ink-faint">
+              {hops === 1 ? "hop" : "hops"}
+            </span>
+
+            {/* The count is the useful part: it says whether focusing
+                actually narrowed anything. */}
+            <span data-testid="focus-summary" className="text-ink-faint">
+              · showing {visibleEntities.length} of {entities.length}
+            </span>
+
+            <button
+              type="button"
+              data-testid="clear-focus"
+              onClick={() => setFocusId(null)}
+              className="ml-auto rounded border border-hair px-2 py-0.5 text-ink-muted transition-colors hover:border-strong hover:text-ink"
+            >
+              Show the whole map
+            </button>
+          </>
+        )}
+      </div>
+
       <div className="flex-1">
         <ReactFlow
           /**
-           * Uncontrolled, and remounted when the graph's contents change.
+           * Controlled, with React Flow's own change handlers wired up.
            *
            * React Flow measures each node and writes the result back through
            * `onNodesChange`; driving `nodes` as a controlled prop without that
            * handler means the measurement is discarded and every node stays
-           * `visibility: hidden` forever. Letting React Flow own the node state
-           * avoids that, and re-keying on content change also re-runs `fitView`
-           * so a newly filtered graph arrives framed.
+           * `visibility: hidden` forever. Passing the handler is what makes the
+           * controlled form safe, and the nodes above also declare their own
+           * width and height, so nothing depends on the measurement landing.
+           *
+           * This replaced a `key` that remounted the whole canvas whenever the
+           * graph's contents changed — which threw away the GM's pan, zoom and
+           * dragged nodes every time they renamed an entity or toggled a filter.
            */
-          key={graphKey}
-          defaultNodes={nodes}
-          defaultEdges={edges}
+          nodes={renderedNodes}
+          edges={renderedEdges}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onNodeDragStop={handleNodeDragStop}
           minZoom={0.1}
           proOptions={{ hideAttribution: false }}
           onNodeClick={(_event, node) =>
@@ -279,5 +462,18 @@ export function GraphView() {
         </ReactFlow>
       </div>
     </div>
+  );
+}
+
+/**
+ * React Flow's imperative API is only reachable from inside a provider, and the
+ * provider has to sit above the component that calls it — so the view proper is
+ * `GraphViewInner`, and this is the seam that gives it `fitView`.
+ */
+export function GraphView() {
+  return (
+    <ReactFlowProvider>
+      <GraphViewInner />
+    </ReactFlowProvider>
   );
 }
