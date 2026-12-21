@@ -307,3 +307,46 @@ test("a dragged node stays where the GM put it", async ({ page }) => {
   expect(Math.round(after.x)).toBe(Math.round(dropped.x));
   expect(Math.round(after.y)).toBe(Math.round(dropped.y));
 });
+
+/**
+ * Getting to the map from an entity (the way in the GM actually wants).
+ *
+ * Focus mode could already show one entity's neighbourhood, but only from the
+ * map's own picker — which means knowing to go to the map first and then
+ * finding the name again. The button reverses that.
+ */
+
+/** Opens an entity's page through the sidebar section it is filed under. */
+async function openEntity(page: Page, section: string, name: string) {
+  await page
+    .getByRole("navigation", { name: "Campaign navigation" })
+    .locator(`[data-section-name="${section}"]`)
+    .click();
+  await content(page).locator(`[data-entity-name="${name}"]`).click();
+  await expect(content(page).getByLabel("Entity name")).toHaveValue(name);
+}
+
+test("an entity page opens its own neighbourhood in the map", async ({ page }) => {
+  await buildChain(page);
+  await openEntity(page, "Characters", "Marrow");
+
+  await content(page).getByTestId("show-in-mind-map").click();
+
+  // The same three as focusing Marrow by hand: him, Greyhaven, Cult — not Ash.
+  await expect(graphNodes(page)).toHaveCount(3);
+  await expect(content(page).getByTestId("focus-summary")).toContainText("3 of 4");
+});
+
+test("clearing the navigated focus stays cleared", async ({ page }) => {
+  await buildChain(page);
+  await openEntity(page, "Characters", "Marrow");
+  await content(page).getByTestId("show-in-mind-map").click();
+  await expect(graphNodes(page)).toHaveCount(3);
+
+  // The focus arrived as a prop, so the GM's own override has to win over it —
+  // otherwise the next render puts Marrow straight back.
+  await content(page).getByTestId("clear-focus").click();
+
+  await expect(graphNodes(page)).toHaveCount(4);
+  await expect(content(page).getByTestId("focus-summary")).toHaveCount(0);
+});

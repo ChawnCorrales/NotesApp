@@ -31,7 +31,12 @@ export type View =
   | { kind: "collections" }
   | { kind: "vocabulary" }
   | { kind: "collection"; collectionId: string }
-  | { kind: "graph" }
+  /**
+   * `focusEntityId` opens the map already focused on one entity — the
+   * "Show in mind map" button on an entity page. Optional, because the map is
+   * usually opened unfocused, from the sidebar.
+   */
+  | { kind: "graph"; focusEntityId?: string }
   | { kind: "tasks" }
   | { kind: "trash" }
   | { kind: "search"; query: string };
