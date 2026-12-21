@@ -10,11 +10,21 @@
  * inference, not canon (§32).
  */
 
-import { useCallback, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Background,
   Controls,
   ReactFlow,
+  ReactFlowProvider,
+  useEdgesState,
+  useNodesState,
+  useReactFlow,
   type Edge,
   type Node,
 } from "@xyflow/react";
@@ -59,7 +69,7 @@ function layout(
   return positions;
 }
 
-export function GraphView() {
+function GraphViewInner() {
   const { campaign, entities, entityTypes, typeById } = useCampaign();
   const { navigate } = useNavigation();
 
@@ -239,14 +249,67 @@ export function GraphView() {
       }));
   }, [graph, visibleEntities, showCoOccurrence]);
 
-  /** Changes whenever the rendered graph differs — including entity renames. */
-  const graphKey = useMemo(
-    () =>
-      `${focusId ?? "all"}@${hops}#${nodes
-        .map((n) => `${n.id}:${String(n.data.label)}`)
-        .join("|")}#${edges.map((e) => e.id).join("|")}`,
-    [nodes, edges, focusId, hops],
+  /**
+   * The nodes React Flow actually renders.
+   *
+   * Held as state rather than passed straight through, because React Flow
+   * writes back to it: node drags and its own measurement pass both arrive as
+   * changes. `nodes` above is the graph as the data says it should look; this
+   * is that, plus whatever the GM has since done to it by hand.
+   */
+  const [renderedNodes, setRenderedNodes, onNodesChange] = useNodesState(nodes);
+  const [renderedEdges, setRenderedEdges, onEdgesChange] = useEdgesState(edges);
+
+  /**
+   * Positions the GM chose by dragging, which survive a recomputed layout.
+   *
+   * The ring layout is a function of which entities are visible, so hiding a
+   * category or focusing moves every node. A node the GM moved deliberately is
+   * a later and more specific instruction than the layout's opinion, so it
+   * stays where they put it while it remains on the map; everything else
+   * re-rings around it.
+   */
+  const pinned = useRef(new Map<string, { x: number; y: number }>());
+
+  const handleNodeDragStop = useCallback(
+    (_event: MouseEvent | TouchEvent, node: Node) => {
+      pinned.current.set(node.id, node.position);
+    },
+    [],
   );
+
+  useEffect(() => {
+    setRenderedNodes(
+      nodes.map((node) => {
+        const held = pinned.current.get(node.id);
+        return held ? { ...node, position: held } : node;
+      }),
+    );
+  }, [nodes, setRenderedNodes]);
+
+  useEffect(() => {
+    setRenderedEdges(edges);
+  }, [edges, setRenderedEdges]);
+
+  /**
+   * Reframe only when the map changes what it is *of*.
+   *
+   * Focus and hop count replace the subject, and the recomputed layout starts
+   * near the origin — so a GM who had panned elsewhere would be left staring at
+   * blank canvas. Category filters only subtract from the same map and renames
+   * change nothing spatial, so neither disturbs the viewport.
+   */
+  const { fitView } = useReactFlow();
+  const framed = useRef(false);
+
+  useEffect(() => {
+    if (!framed.current) {
+      // The first layout already frames itself, from GRAPH_MARGIN.
+      framed.current = true;
+      return;
+    }
+    void fitView({ padding: 0.2, duration: 220 });
+  }, [focusId, hops, fitView]);
 
   const toggleType = useCallback((typeId: string) => {
     setHiddenTypes((prev) => {
@@ -370,18 +433,24 @@ export function GraphView() {
       <div className="flex-1">
         <ReactFlow
           /**
-           * Uncontrolled, and remounted when the graph's contents change.
+           * Controlled, with React Flow's own change handlers wired up.
            *
            * React Flow measures each node and writes the result back through
            * `onNodesChange`; driving `nodes` as a controlled prop without that
            * handler means the measurement is discarded and every node stays
-           * `visibility: hidden` forever. Letting React Flow own the node state
-           * avoids that, and re-keying on content change also re-runs `fitView`
-           * so a newly filtered graph arrives framed.
+           * `visibility: hidden` forever. Passing the handler is what makes the
+           * controlled form safe, and the nodes above also declare their own
+           * width and height, so nothing depends on the measurement landing.
+           *
+           * This replaced a `key` that remounted the whole canvas whenever the
+           * graph's contents changed — which threw away the GM's pan, zoom and
+           * dragged nodes every time they renamed an entity or toggled a filter.
            */
-          key={graphKey}
-          defaultNodes={nodes}
-          defaultEdges={edges}
+          nodes={renderedNodes}
+          edges={renderedEdges}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onNodeDragStop={handleNodeDragStop}
           minZoom={0.1}
           proOptions={{ hideAttribution: false }}
           onNodeClick={(_event, node) =>
@@ -393,5 +462,18 @@ export function GraphView() {
         </ReactFlow>
       </div>
     </div>
+  );
+}
+
+/**
+ * React Flow's imperative API is only reachable from inside a provider, and the
+ * provider has to sit above the component that calls it — so the view proper is
+ * `GraphViewInner`, and this is the seam that gives it `fitView`.
+ */
+export function GraphView() {
+  return (
+    <ReactFlowProvider>
+      <GraphViewInner />
+    </ReactFlowProvider>
   );
 }

@@ -223,3 +223,87 @@ test("the hop controls only appear once something is focused", async ({ page }) 
 
   await expect(content(page).getByTestId("hops-2")).toBeVisible();
 });
+
+/**
+ * The viewport belongs to the GM, not to the graph.
+ *
+ * The canvas used to carry a `key` built from the graph's contents, so React
+ * Flow remounted whenever anything about the rendered graph changed — and a
+ * remount resets pan, zoom and every node the GM had dragged. Renaming an
+ * entity or toggling a category was enough to throw the view away. Toggling a
+ * category is also the cheapest way to change the contents, so it is what
+ * these use to catch a regression.
+ */
+
+function viewport(page: Page) {
+  return page.locator(".react-flow__viewport");
+}
+
+/** The viewport transform, once React Flow's zoom transition has settled. */
+async function settledTransform(page: Page): Promise<string> {
+  let last = "";
+  await expect
+    .poll(
+      async () => {
+        const now = (await viewport(page).getAttribute("style")) ?? "";
+        const settled = now !== "" && now === last;
+        last = now;
+        return settled;
+      },
+      { intervals: Array<number>(10).fill(150) },
+    )
+    .toBe(true);
+  return last;
+}
+
+async function twoEntities(page: Page) {
+  await openApp(page);
+  await createEntity(page, "S1", "The shop belongs to Marrow", "Marrow", "Characters");
+  await createEntity(page, "S2", "The road runs to Greyhaven", "Greyhaven", "Locations");
+  await settle(page);
+  await openMindMap(page);
+  await expect(graphNodes(page)).toHaveCount(2);
+}
+
+test("zoom survives a category filter", async ({ page }) => {
+  await twoEntities(page);
+
+  await page.locator(".react-flow__controls-zoomin").click();
+  const zoomed = await settledTransform(page);
+
+  await content(page).getByRole("button", { name: /Location/ }).click();
+  await expect(graphNodes(page)).toHaveCount(1);
+
+  // The graph re-rendered with fewer nodes, and the GM is still where they were.
+  expect(await settledTransform(page)).toBe(zoomed);
+});
+
+test("a dragged node stays where the GM put it", async ({ page }) => {
+  await twoEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const from = await marrow.boundingBox();
+  if (!from) throw new Error("Marrow has no box to drag");
+
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    from.x + from.width / 2 + 140,
+    from.y + from.height / 2 + 90,
+    { steps: 12 },
+  );
+  await page.mouse.up();
+
+  const dropped = await marrow.boundingBox();
+  if (!dropped) throw new Error("Marrow vanished mid-drag");
+  expect(Math.round(dropped.x)).not.toBe(Math.round(from.x));
+
+  // Hiding Locations recomputes the ring layout for everything that is left.
+  await content(page).getByRole("button", { name: /Location/ }).click();
+  await expect(graphNodes(page)).toHaveCount(1);
+
+  const after = await marrow.boundingBox();
+  if (!after) throw new Error("Marrow vanished after filtering");
+  expect(Math.round(after.x)).toBe(Math.round(dropped.x));
+  expect(Math.round(after.y)).toBe(Math.round(dropped.y));
+});
