@@ -719,6 +719,67 @@ test("links stay on their nodes across a busier map", async ({ page }) => {
     .toBe("attached");
 });
 
+/** Every drawn edge path, as the "d" attribute the browser renders. */
+async function edgePaths(page: Page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll(".react-flow__edge-path")).map(
+      (p) => (p as SVGPathElement).getAttribute("d") ?? "",
+    ),
+  );
+}
+
+/*
+ * Reported from a real campaign: a second link between two entities appeared to
+ * bend the first one aside instead of adding anything.
+ *
+ * It had been added. The bow is taken along the normal of target minus source,
+ * and that normal flips when the ends swap, so a link drawn back the other way
+ * curved to the same side — the same curve traced backwards, exactly on top of
+ * the first. Drawing twice the same way round was fine, which is how the
+ * earlier tests missed it.
+ */
+test("two links between one pair stay apart whichever way they are drawn", async ({
+  page,
+}) => {
+  await twoEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  await settledNodeTransform(marrow);
+  await settledNodeTransform(greyhaven);
+
+  for (const [from, to, label] of [
+    [marrow, greyhaven, "owns"],
+    [greyhaven, marrow, "houses"],
+  ] as Array<[Locator, Locator, string]>) {
+    await connect(page, from, to);
+    const dialog = page.getByRole("dialog", { name: "Name this relationship" });
+    await dialog.getByLabel("How are they connected?").fill(label);
+    await dialog.getByTestId("confirm-relationship").click();
+    await expect(dialog).toBeHidden();
+  }
+
+  await expect(page.locator(".react-flow__edge")).toHaveCount(2);
+
+  // Both are readable, which they are not when one is drawn over the other.
+  await expect(content(page).getByText("owns")).toBeVisible();
+  await expect(content(page).getByText("houses")).toBeVisible();
+
+  await expect
+    .poll(async () => {
+      const [first, second] = await edgePaths(page);
+      if (!first || !second) return "missing a path";
+      /*
+       * Compared as point sets rather than strings: the two are drawn from
+       * opposite ends, so identical curves differ as text while sitting in
+       * exactly the same place. The control point is what gives them away.
+       */
+      const control = (d: string) => (d.split("Q")[1] ?? "").split(" ")[0];
+      return control(first) === control(second) ? "stacked" : "apart";
+    })
+    .toBe("apart");
+});
+
 test("abandoning the dialog records nothing", async ({ page }) => {
   await twoEntities(page);
 

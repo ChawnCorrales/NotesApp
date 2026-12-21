@@ -148,7 +148,24 @@ export function GraphFloatingEdge({
    * either side rather than one staying put and the rest drifting off.
    */
   const count = data?.spreadCount ?? 1;
-  const offset = ((data?.spreadIndex ?? 0) - (count - 1) / 2) * SPREAD;
+  const place = (data?.spreadIndex ?? 0) - (count - 1) / 2;
+
+  /*
+   * Which way round the GM happened to draw this one must not decide which
+   * side it bows to.
+   *
+   * `bow` works from the normal of target minus source, and that normal flips
+   * when the two ends swap. So drawing A to B and then B to A put both edges on
+   * the same side of the line — the same curve traced backwards, one exactly
+   * on top of the other, labels included. All the GM saw was their first line
+   * bending away for no reason.
+   *
+   * Sorting the pair gives every edge between the same two entities one shared
+   * sense of "left", whichever end it was drawn from. It matches the ordering
+   * GraphView counts them with.
+   */
+  const handedness = source > target ? -1 : 1;
+  const offset = place * SPREAD * handedness;
 
   const { path, labelX, labelY } = bow(from, to, offset);
 
