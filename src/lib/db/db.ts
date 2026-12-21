@@ -19,6 +19,7 @@ import type {
   EntityMention,
   EntityType,
   EntityTypeHint,
+  GraphNodePosition,
   Favorite,
   Folder,
   MentionSuppression,
@@ -48,6 +49,7 @@ export class NotesAppDatabase extends Dexie {
   collections!: Table<Collection, string>;
   collectionMembers!: Table<CollectionMember, string>;
   entityTypeHints!: Table<EntityTypeHint, string>;
+  graphPositions!: Table<GraphNodePosition, string>;
 
   /**
    * `name` is a parameter so migration tests can stand up a database under the
@@ -244,6 +246,17 @@ export class NotesAppDatabase extends Dexie {
      */
     this.version(9).stores({
       entityTypeHints: "id, campaignId, [campaignId+noun]",
+    });
+
+    /*
+     * Hand-placed nodes on the mind map.
+     *
+     * Keyed by entity id, because an entity has one place on the map and the
+     * map is per campaign. `campaignId` is indexed so the whole arrangement
+     * loads in one query when the map opens.
+     */
+    this.version(10).stores({
+      graphPositions: "id, campaignId",
     });
   }
 }

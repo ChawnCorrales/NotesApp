@@ -21,6 +21,7 @@ import type {
   EntityType,
   EntityTypeHint,
   Folder,
+  GraphNodePosition,
   ID,
   Note,
   Relationship,
@@ -1417,6 +1418,58 @@ export async function createRelationship({
  * deletes on a single keypress, and without a way back that is a sharp edge on
  * canon the GM wrote by hand.
  */
+/**
+ * Remembers where the GM put one node.
+ *
+ * Written on drag stop rather than on every frame of the drag: the position
+ * that matters is where they let go, and a write per frame would be hundreds
+ * of them for one gesture.
+ */
+export async function saveGraphPosition({
+  campaignId,
+  entityId,
+  x,
+  y,
+}: {
+  campaignId: ID;
+  entityId: ID;
+  x: number;
+  y: number;
+}): Promise<void> {
+  await db.graphPositions.put({
+    id: entityId,
+    campaignId,
+    x,
+    y,
+    updatedAt: Date.now(),
+  });
+}
+
+/**
+ * Forgets every hand-placed position on one campaign's map.
+ *
+ * The way back from an arrangement the GM no longer wants. Without it, saving
+ * positions would be a one-way door: once a node has been dragged it would sit
+ * where it was left for good, even as the campaign grows around it.
+ */
+export async function clearGraphPositions(
+  campaignId: ID,
+): Promise<GraphNodePosition[]> {
+  const held = await db.graphPositions
+    .where("campaignId")
+    .equals(campaignId)
+    .toArray();
+  await db.graphPositions.bulkDelete(held.map((p) => p.id));
+  return held;
+}
+
+/** Puts a cleared arrangement back, exactly as it was. */
+export async function restoreGraphPositions(
+  positions: GraphNodePosition[],
+): Promise<void> {
+  await db.graphPositions.bulkPut(positions);
+}
+
 export async function deleteRelationship(id: ID): Promise<Relationship | null> {
   const existing = (await db.relationships.get(id)) ?? null;
   await db.relationships.delete(id);

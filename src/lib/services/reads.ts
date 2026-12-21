@@ -21,6 +21,7 @@ import type {
   EntityMention,
   EntityType,
   Folder,
+  GraphNodePosition,
   ID,
   MentionSuppression,
   Note,
@@ -70,6 +71,13 @@ export async function listEntitiesOfType(
     .where("[campaignId+entityTypeId]")
     .equals([campaignId, entityTypeId])
     .toArray();
+}
+
+/** Every hand-placed node position on one campaign's map. */
+export async function listGraphPositions(
+  campaignId: ID,
+): Promise<GraphNodePosition[]> {
+  return db.graphPositions.where("campaignId").equals(campaignId).toArray();
 }
 
 export async function listAliasesForEntity(entityId: ID): Promise<EntityAlias[]> {

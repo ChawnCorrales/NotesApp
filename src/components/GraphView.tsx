@@ -19,6 +19,7 @@ import {
   ConnectionMode,
   useEdgesState,
   useNodesState,
+  useNodesInitialized,
   useReactFlow,
   type Connection,
   type Edge,
@@ -27,15 +28,19 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
+  clearGraphPositions,
   createRelationship,
   deleteRelationship,
   getCampaignGraph,
+  listGraphPositions,
+  restoreGraphPositions,
   restoreRelationship,
+  saveGraphPosition,
   traverse,
   updateRelationship,
   type CampaignGraph,
 } from "@/lib/services";
-import type { Relationship } from "@/lib/db/types";
+import type { Entity, Relationship } from "@/lib/db/types";
 import { ConnectEntitiesDialog } from "./ConnectEntitiesDialog";
 import { UndoToast } from "./UndoToast";
 import { GraphEdgeActionsProvider } from "./graph-edge-context";
@@ -70,8 +75,34 @@ const SHAKE_WINDOW_MS = 700;
 const SHAKE_MIN_STEP = 4;
 const SHAKE_REVERSALS = 4;
 
+/** The offer to put removed relationships back, however they were removed. */
+function undoRemoval(removed: Relationship[]) {
+  return {
+    message:
+      removed.length === 1
+        ? `Removed “${removed[0].relationshipType}”.`
+        : `Removed ${removed.length} connections.`,
+    restore: async () => {
+      await Promise.all(removed.map((r) => restoreRelationship(r)));
+    },
+  };
+}
+
 /** Breathing room between the graph's bounding box and the canvas edge. */
 const GRAPH_MARGIN = 60;
+
+/**
+ * Turns each ring relative to the last, so entities on neighbouring rings do
+ * not line up spoke on spoke.
+ *
+ * A sixth of a turn, and deliberately a small one. The rotation used to be
+ * each ring's share of however many rings were being drawn, which is what made
+ * adding a category re-angle the whole map. A bigger stagger spreads a sparse
+ * campaign around the full circle and makes the map far taller than the canvas
+ * before it has much on it; this keeps the early rings gathered in one
+ * quadrant, which is where they used to sit.
+ */
+const RING_STAGGER = Math.PI / 3;
 
 /**
  * Lay entities out on concentric rings, grouped by category.
@@ -79,15 +110,24 @@ const GRAPH_MARGIN = 60;
  * Deterministic on purpose: a force simulation would rearrange the whole map
  * every time it is opened, and spatial memory is most of what makes a graph
  * navigable. Same campaign, same picture.
+ *
+ * `ringIndex` is the category's place in the campaign's own list of
+ * categories, not its place among the categories that happen to be on screen.
+ * The rotation used to be divided by the number of rings being drawn, which
+ * meant every ring turned whenever a category appeared or vanished: adding one
+ * entity moved every node on the map, and so did ticking a filter.
  */
+function ringRadius(ringIndex: number): number {
+  return 220 + ringIndex * 190;
+}
+
 function layout(
   ids: string[],
   ringIndex: number,
-  ringCount: number,
 ): Map<string, { x: number; y: number }> {
   const positions = new Map<string, { x: number; y: number }>();
-  const radius = 220 + ringIndex * 190;
-  const offset = (ringIndex / Math.max(1, ringCount)) * Math.PI;
+  const radius = ringRadius(ringIndex);
+  const offset = ringIndex * RING_STAGGER;
 
   ids.forEach((id, i) => {
     const angle = offset + (i / Math.max(1, ids.length)) * Math.PI * 2;
@@ -141,12 +181,16 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
   const [editing, setEditing] = useState<string | null>(null);
 
   /**
-   * What was just removed, and the offer to put it back.
+   * What was just undone-able, and how to put it back.
    *
-   * Held as the records themselves rather than their ids: they no longer exist
-   * in the database, so the rows are the only copy left.
+   * The rows travel inside the closure rather than in state of their own,
+   * because they no longer exist in the database — the closure is the only
+   * copy left, whether it holds relationships or an arrangement of nodes.
    */
-  const [removed, setRemoved] = useState<Relationship[] | null>(null);
+  const [undoable, setUndoable] = useState<{
+    message: string;
+    restore: () => Promise<void>;
+  } | null>(null);
 
   const handleConnect = useCallback((connection: Connection) => {
     const { source, target } = connection;
@@ -171,14 +215,8 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
 
     const gone = await Promise.all(ids.map((id) => deleteRelationship(id)));
     const kept = gone.filter((r): r is Relationship => r !== null);
-    if (kept.length > 0) setRemoved(kept);
+    if (kept.length > 0) setUndoable(undoRemoval(kept));
   }, []);
-
-  const handleUndoRemove = useCallback(async () => {
-    if (!removed) return;
-    await Promise.all(removed.map((r) => restoreRelationship(r)));
-    setRemoved(null);
-  }, [removed]);
 
   const editRelationship = useCallback(
     (relationshipId: string) => setEditing(relationshipId),
@@ -256,6 +294,41 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
   );
 
   /**
+   * Where the GM has already put things, loaded once per campaign and kept
+   * current by the same live query everything else on this screen uses.
+   */
+  const placed = useLiveQuery(
+    () => (campaignId ? listGraphPositions(campaignId) : Promise.resolve([])),
+    [campaignId],
+    [],
+  );
+
+  const placedById = useMemo(
+    () => new Map(placed.map((p) => [p.id, { x: p.x, y: p.y }])),
+    [placed],
+  );
+  /**
+   * Forgets every hand-placed position, and offers to remember them again.
+   *
+   * Saving positions would otherwise be a one-way door: once dragged, a node
+   * would sit where it was left for good, even as the campaign grew around it
+   * and the layout had something better to say.
+   */
+  const resetLayout = useCallback(async () => {
+    if (!campaignId) return;
+    // The session's own copy, which overlays the stored one and would
+    // otherwise keep putting the nodes back.
+    pinned.current.clear();
+    const held = await clearGraphPositions(campaignId);
+    if (held.length === 0) return;
+    setUndoable({
+      message: `Reset ${held.length === 1 ? "one node" : `${held.length} nodes`}.`,
+      restore: () => restoreGraphPositions(held),
+    });
+  }, [campaignId]);
+
+
+  /**
    * Entities within `hops` of the focused one, or null when unfocused.
    *
    * Computed with `traverse` over the graph already in hand rather than
@@ -294,44 +367,77 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
         .filter((e) => !activeFocus || activeFocus.has(e.id)),
     [entities, hiddenTypes, activeFocus, focusId],
   );
+  /**
+   * Each category's ring, numbered by the order the GM put their sections in.
+   *
+   * Categories the campaign has nothing in are skipped, so a campaign of
+   * Characters and Locations draws two rings close in rather than ring one and
+   * ring six with empty space between. Rings used to be numbered by the order
+   * entities happened to come back from the database, which is what made the
+   * map rearrange itself; numbering by the GM's own section order is both
+   * stable and meaningful.
+   *
+   * Built from every entity in the campaign, not the visible ones, so ticking
+   * a filter leaves a gap where that ring was instead of pulling every outer
+   * ring inwards.
+   */
+  const ringIndexOf = useMemo(() => {
+    const occupied = new Set(entities.map((e) => e.entityTypeId));
+    const ordered = [...entityTypes]
+      .filter((type) => occupied.has(type.id))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
+    return new Map(ordered.map((type, index) => [type.id, index]));
+  }, [entityTypes, entities]);
+
   const nodes = useMemo<Node[]>(() => {
-    const byType = new Map<string, string[]>();
-    for (const entity of visibleEntities) {
+    /*
+     * Every entity is laid out, not only the visible ones, and the visible
+     * ones are then drawn where the full layout put them.
+     *
+     * Laying out just what is on screen meant an entity's place depended on
+     * which filters were ticked, so the map rearranged itself as the GM looked
+     * around it. Spatial memory is most of what makes a graph navigable, and
+     * that threw it away every time.
+     */
+    const byType = new Map<string, Entity[]>();
+    for (const entity of entities) {
       const list = byType.get(entity.entityTypeId) ?? [];
-      list.push(entity.id);
+      list.push(entity);
       byType.set(entity.entityTypeId, list);
     }
 
     const positions = new Map<string, { x: number; y: number }>();
-    const typeIds = [...byType.keys()];
-    typeIds.forEach((typeId, ringIndex) => {
-      const ring = layout(byType.get(typeId) ?? [], ringIndex, typeIds.length);
+    for (const [typeId, list] of byType) {
+      // Oldest first, so a new entity joins the end of its ring rather than
+      // landing in the middle and pushing its neighbours around.
+      const ordered = [...list].sort(
+        (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+      );
+      const ring = layout(
+        ordered.map((e) => e.id),
+        ringIndexOf.get(typeId) ?? 0,
+      );
       for (const [id, pos] of ring) positions.set(id, pos);
-    });
+    }
 
     /**
      * Shift the whole layout into positive coordinates.
      *
-     * Rings are generated around an origin, so roughly half of every graph has
-     * negative coordinates and would sit off the top-left edge. React Flow's
-     * `fitView` would normally absorb that, but it depends on the node
-     * measurement pass that does not complete here — so the layout frames
-     * itself instead, and the zoom controls handle graphs larger than the
-     * canvas.
+     * Rings are generated around an origin, so roughly half of every graph
+     * would otherwise sit off the top-left edge.
+     *
+     * The shift is a fixed distance for the campaign — the width of the ring
+     * its last category would occupy — rather than the bounding box of the
+     * nodes actually drawn. Measuring the nodes made the origin move whenever
+     * any of them did: one more entity on the map put every stored position
+     * against a different origin, so a node the GM had placed drifted away
+     * from the neighbours they placed it next to. Nothing but adding a
+     * category moves it now, and the view is framed by `fitView` rather than
+     * by where this puts things, so the slack costs nothing on screen.
      */
-    let minX = Infinity;
-    let minY = Infinity;
-    for (const pos of positions.values()) {
-      minX = Math.min(minX, pos.x);
-      minY = Math.min(minY, pos.y);
-    }
-    if (Number.isFinite(minX)) {
-      for (const [id, pos] of positions) {
-        positions.set(id, {
-          x: pos.x - minX + GRAPH_MARGIN,
-          y: pos.y - minY + GRAPH_MARGIN,
-        });
-      }
+    const origin = ringRadius(Math.max(0, entityTypes.length - 1)) + GRAPH_MARGIN;
+    for (const [id, pos] of positions) {
+      positions.set(id, { x: pos.x + origin, y: pos.y + origin });
     }
 
     return visibleEntities.map((entity) => {
@@ -341,7 +447,15 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
 
       return {
         id: entity.id,
-        position: positions.get(entity.id) ?? { x: 0, y: 0 },
+        /*
+         * A hand-placed node wins over the layout. It is kept as an absolute
+         * position rather than an offset from where the layout would have put
+         * it, because the GM placed it against the rest of the map as drawn,
+         * not against a ring they never saw.
+         */
+        position:
+          placedById.get(entity.id) ??
+          positions.get(entity.id) ?? { x: 0, y: 0 },
         type: "entity",
         /*
          * The map draws entities; it does not own them. Letting Delete remove
@@ -359,7 +473,7 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
         height: NODE_HEIGHT,
       } satisfies Node;
     });
-  }, [visibleEntities, typeById]);
+  }, [entities, entityTypes, visibleEntities, typeById, ringIndexOf, placedById]);
 
   /**
    * Styling for the edges the service produced.
@@ -588,8 +702,20 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
     (event: MouseEvent | TouchEvent, node: Node) => {
       handleNodeDrag(event, node);
       endGesture();
+      /*
+       * Written where they let go, not on every frame of the drag, which
+       * would be hundreds of writes for one gesture.
+       */
+      if (campaignId) {
+        void saveGraphPosition({
+          campaignId,
+          entityId: node.id,
+          x: node.position.x,
+          y: node.position.y,
+        });
+      }
     },
-    [handleNodeDrag, endGesture],
+    [handleNodeDrag, endGesture, campaignId],
   );
 
   useEffect(() => {
@@ -614,16 +740,47 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
    * change nothing spatial, so neither disturbs the viewport.
    */
   const { fitView } = useReactFlow();
-  const framed = useRef(false);
+  /*
+   * Which focus the viewport was last framed for, or null before the first.
+   *
+   * A boolean "have we framed yet" is not enough: React runs effects twice in
+   * development, and the second run would take the branch below and refit a
+   * view that had just been placed. Recording what was framed makes a repeat
+   * run a no-op, which is what it should be.
+   */
+  const framedFor = useRef<string | null>(null);
+
+  /*
+   * React Flow measures nodes after it has mounted them, and framing before
+   * that silently does nothing — there is nothing yet whose size it could
+   * frame. This hook is how it says the measuring is done.
+   */
+  const measured = useNodesInitialized();
 
   useEffect(() => {
-    if (!framed.current) {
-      // The first layout already frames itself, from GRAPH_MARGIN.
-      framed.current = true;
+    const signature = `${focusId ?? ""}|${hops}`;
+
+    if (framedFor.current === null) {
+      /*
+       * The opening frame waits for React Flow to have measured the nodes.
+       *
+       * It frames the map on the way in, which it always did — but by
+       * accident: the layout was shifted to the canvas corner and claimed to
+       * need no framing, and what actually sized the view was React's
+       * development double-invoke of this effect falling through to the fit
+       * below. Framing is now asked for, once, when there is something
+       * measured to frame.
+       */
+      if (!measured) return;
+      framedFor.current = signature;
+      void fitView({ padding: 0.2, duration: 0 });
       return;
     }
+
+    if (framedFor.current === signature) return;
+    framedFor.current = signature;
     void fitView({ padding: 0.2, duration: 220 });
-  }, [focusId, hops, fitView]);
+  }, [focusId, hops, measured, fitView]);
 
   const toggleType = useCallback((typeId: string) => {
     setHiddenTypes((prev) => {
@@ -742,6 +899,23 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
             </button>
           </>
         )}
+
+        {/*
+          Only offered once there is something to reset. A map nobody has
+          rearranged has nothing stored, so the button would do nothing and
+          would only raise the question of what it did.
+        */}
+        {placed.length > 0 && (
+          <button
+            type="button"
+            data-testid="reset-layout"
+            title="Put every node back where the layout would place it"
+            onClick={() => void resetLayout()}
+            className="ml-auto rounded border border-hair px-2 py-0.5 text-ink-faint transition-colors hover:border-strong hover:text-ink"
+          >
+            Reset layout
+          </button>
+        )}
       </div>
 
       <div className="relative flex-1">
@@ -805,15 +979,14 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
           </ReactFlow>
         </GraphEdgeActionsProvider>
 
-        {removed && (
+        {undoable && (
           <UndoToast
-            message={
-              removed.length === 1
-                ? `Removed “${removed[0].relationshipType}”.`
-                : `Removed ${removed.length} connections.`
-            }
-            onUndo={() => void handleUndoRemove()}
-            onDismiss={() => setRemoved(null)}
+            message={undoable.message}
+            onUndo={() => {
+              void undoable.restore();
+              setUndoable(null);
+            }}
+            onDismiss={() => setUndoable(null)}
           />
         )}
       </div>
@@ -854,7 +1027,7 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
           onRemove={() => {
             void (async () => {
               const gone = await deleteRelationship(editing);
-              if (gone) setRemoved([gone]);
+              if (gone) setUndoable(undoRemoval([gone]));
             })();
             setEditing(null);
           }}

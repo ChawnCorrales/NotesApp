@@ -1008,6 +1008,175 @@ test("an end dropped on the far end of its own line changes nothing", async ({
   await expect(graphNodes(page)).toHaveCount(2);
 });
 
+/** Drags a node by its middle and returns where it came to rest. */
+async function dragNode(page: Page, node: Locator, dx: number, dy: number) {
+  const box = await node.boundingBox();
+  if (!box) throw new Error("that node is not on the canvas");
+  const midX = box.x + box.width / 2;
+  const midY = box.y + box.height / 2;
+
+  await page.mouse.move(midX, midY);
+  await page.mouse.down();
+  await page.mouse.move(midX + dx, midY + dy, { steps: 12 });
+  await page.mouse.up();
+  return nodeTransform(node);
+}
+
+/** Every node on the map, by name, with where it sits. */
+async function arrangement(page: Page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll(".react-flow__node"))
+      .map((el) => {
+        const node = el as HTMLElement;
+        return `${(node.innerText || "").trim()} @ ${node.style.transform}`;
+      })
+      .sort()
+      .join(" | "),
+  );
+}
+
+/*
+ * The arrangement is the GM's, so it has to outlive the tab.
+ *
+ * It used to live in a ref and nowhere else, which meant a reload threw away
+ * every node they had placed — on a map whose whole purpose is to be laid out
+ * the way they think about their campaign.
+ */
+test("a node stays where it was put across a reload", async ({ page }) => {
+  await twoEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const before = await settledNodeTransform(marrow);
+  const dropped = await dragNode(page, marrow, 150, 95);
+  expect(dropped).not.toBe(before);
+
+  await page.reload();
+  await openMindMap(page);
+
+  const again = graphNodes(page).filter({ hasText: "Marrow" });
+  await expect(async () => {
+    expect(await nodeTransform(again)).toBe(dropped);
+  }).toPass({ timeout: 5000 });
+});
+
+test("only the nodes that were moved are remembered", async ({ page }) => {
+  await twoEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  await settledNodeTransform(marrow);
+  const stayed = await settledNodeTransform(greyhaven);
+
+  await dragNode(page, marrow, 160, 60);
+  await page.reload();
+  await openMindMap(page);
+
+  // The one nobody touched is still wherever the layout puts it, so improving
+  // the layout still improves the map.
+  await expect(async () => {
+    expect(
+      await nodeTransform(graphNodes(page).filter({ hasText: "Greyhaven" })),
+    ).toBe(stayed);
+  }).toPass({ timeout: 5000 });
+});
+
+test("the arrangement can be reset, and the reset undone", async ({ page }) => {
+  await twoEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const laidOut = await settledNodeTransform(marrow);
+  const dropped = await dragNode(page, marrow, 150, 95);
+  expect(dropped).not.toBe(laidOut);
+
+  await content(page).getByTestId("reset-layout").click();
+  await expect(async () => {
+    expect(await nodeTransform(marrow)).toBe(laidOut);
+  }).toPass({ timeout: 5000 });
+
+  // Resetting is not a one-way door either.
+  await page.getByTestId("undo-remove").click();
+  await expect(async () => {
+    expect(await nodeTransform(marrow)).toBe(dropped);
+  }).toPass({ timeout: 5000 });
+});
+
+test("there is nothing to reset until something has been moved", async ({
+  page,
+}) => {
+  await twoEntities(page);
+  await settledNodeTransform(graphNodes(page).filter({ hasText: "Marrow" }));
+
+  await expect(content(page).getByTestId("reset-layout")).toHaveCount(0);
+
+  await dragNode(page, graphNodes(page).filter({ hasText: "Marrow" }), 120, 70);
+  await expect(content(page).getByTestId("reset-layout")).toBeVisible();
+});
+
+/*
+ * Writing a note used to move every node on the map.
+ *
+ * Each ring was turned by its share of however many rings were being drawn and
+ * numbered by the order entities came back from the database, so one new
+ * entity re-angled and renumbered all of them at once — and the GM's picture
+ * of their campaign was rebuilt from scratch every time they wrote something
+ * down.
+ *
+ * What is promised is a new entity in a category already on the map. A
+ * category's *first* entity is a new ring, and the rings outside it do move
+ * out to make room; that is the price of drawing them close in rather than
+ * leaving a gap for every category the campaign has not used.
+ */
+test("a new entity does not rearrange the ones already there", async ({
+  page,
+}) => {
+  await threeEntities(page);
+  for (const name of ["Marrow", "Greyhaven", "Hollow Court"]) {
+    await settledNodeTransform(graphNodes(page).filter({ hasText: name }));
+  }
+  const before = await arrangement(page);
+
+  await createEntity(page, "S4", "The cutpurse they call Quill", "Quill", "Characters");
+  await settle(page);
+  await openMindMap(page);
+  await expect(graphNodes(page)).toHaveCount(4);
+  await settledNodeTransform(graphNodes(page).filter({ hasText: "Quill" }));
+
+  // Not one of the three has budged, Marrow included: a ring is filled in the
+  // order entities were created, so a newcomer takes the next place around it
+  // rather than pushing the ones already there along.
+  const after = await arrangement(page);
+  for (const node of before.split(" | ")) expect(after).toContain(node);
+});
+
+/*
+ * Nor does looking around the map rearrange it. The layout used to run over
+ * only the visible entities, so an entity's place depended on which filters
+ * happened to be ticked.
+ */
+test("hiding a category leaves the rest of the map where it was", async ({
+  page,
+}) => {
+  await threeEntities(page);
+  for (const name of ["Marrow", "Greyhaven", "Hollow Court"]) {
+    await settledNodeTransform(graphNodes(page).filter({ hasText: name }));
+  }
+
+  const marrow = await nodeTransform(graphNodes(page).filter({ hasText: "Marrow" }));
+  const court = await nodeTransform(
+    graphNodes(page).filter({ hasText: "Hollow Court" }),
+  );
+
+  await content(page).getByRole("button", { name: /Location/ }).click();
+  await expect(graphNodes(page)).toHaveCount(2);
+
+  expect(
+    await nodeTransform(graphNodes(page).filter({ hasText: "Marrow" })),
+  ).toBe(marrow);
+  expect(
+    await nodeTransform(graphNodes(page).filter({ hasText: "Hollow Court" })),
+  ).toBe(court);
+});
+
 /** Grabs a node by the middle and waggles it side to side. */
 async function shake(page: Page, node: Locator) {
   const box = await node.boundingBox();
