@@ -148,7 +148,10 @@ function ActiveView({
       // drafts must not follow the user to a different collection.
       return <CollectionView key={view.collectionId} collectionId={view.collectionId} />;
     case "graph":
-      return <GraphView />;
+      // Deliberately unkeyed: a key here would remount React Flow and throw away
+      // the viewport, which is the thing GraphView works to preserve. It adopts
+      // a changed focus through a prop instead.
+      return <GraphView focusEntityId={view.focusEntityId} />;
     case "tasks":
       return <TasksView />;
     case "trash":

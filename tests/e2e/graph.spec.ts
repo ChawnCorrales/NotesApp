@@ -6,7 +6,7 @@
  * relationships, and nodes that lead back to the entity they represent.
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   content,
   createEntityFromTrailingWord,
@@ -278,32 +278,163 @@ test("zoom survives a category filter", async ({ page }) => {
   expect(await settledTransform(page)).toBe(zoomed);
 });
 
+/** A node's position in flow coordinates, as React Flow writes it. */
+async function nodeTransform(node: Locator): Promise<string> {
+  return node.evaluate((el) => (el as HTMLElement).style.transform);
+}
+
+/**
+ * Waits until a node has stopped moving, and returns where it stopped.
+ *
+ * The map's first paint is not its last: the graph arrives through a live
+ * query and the layout is recomputed as entities land, so a node measured too
+ * early has moved on by the time a mouse press arrives — and the press then
+ * lands on empty canvas and pans the view instead of dragging the node.
+ */
+async function settledNodeTransform(node: Locator): Promise<string> {
+  let last = "";
+  await expect
+    .poll(
+      async () => {
+        const now = await nodeTransform(node);
+        const settled = now !== "" && now === last;
+        last = now;
+        return settled;
+      },
+      { intervals: Array<number>(12).fill(120) },
+    )
+    .toBe(true);
+  return last;
+}
+
 test("a dragged node stays where the GM put it", async ({ page }) => {
   await twoEntities(page);
 
   const marrow = graphNodes(page).filter({ hasText: "Marrow" });
-  const from = await marrow.boundingBox();
-  if (!from) throw new Error("Marrow has no box to drag");
+  const before = await settledNodeTransform(marrow);
+  const box = await marrow.boundingBox();
+  if (!box) throw new Error("Marrow has no box to drag");
 
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(
-    from.x + from.width / 2 + 140,
-    from.y + from.height / 2 + 90,
+    box.x + box.width / 2 + 140,
+    box.y + box.height / 2 + 90,
     { steps: 12 },
   );
   await page.mouse.up();
 
-  const dropped = await marrow.boundingBox();
-  if (!dropped) throw new Error("Marrow vanished mid-drag");
-  expect(Math.round(dropped.x)).not.toBe(Math.round(from.x));
+  /*
+   * Asserted on the node's own transform rather than its screen box.
+   *
+   * A bounding box is the flow position *plus* the viewport, and an earlier
+   * version of this test compared boxes — which made it fail roughly one run
+   * in three for reasons that had nothing to do with pinning. The transform is
+   * the position React Flow actually stores.
+   *
+   * This also fails loudly when the drag does not engage the node at all,
+   * instead of trivially passing because nothing moved.
+   */
+  const dropped = await nodeTransform(marrow);
+  expect(dropped).not.toBe(before);
 
-  // Hiding Locations recomputes the ring layout for everything that is left.
+  // Hiding Locations recomputes the ring layout for everything left on the map.
   await content(page).getByRole("button", { name: /Location/ }).click();
   await expect(graphNodes(page)).toHaveCount(1);
 
-  const after = await marrow.boundingBox();
-  if (!after) throw new Error("Marrow vanished after filtering");
-  expect(Math.round(after.x)).toBe(Math.round(dropped.x));
-  expect(Math.round(after.y)).toBe(Math.round(dropped.y));
+  await expect(async () => {
+    expect(await nodeTransform(marrow)).toBe(dropped);
+  }).toPass({ timeout: 5000 });
+});
+
+/**
+ * Getting to the map from an entity (the way in the GM actually wants).
+ *
+ * Focus mode could already show one entity's neighbourhood, but only from the
+ * map's own picker — which means knowing to go to the map first and then
+ * finding the name again. The button reverses that.
+ */
+
+/** Opens an entity's page through the sidebar section it is filed under. */
+async function openEntity(page: Page, section: string, name: string) {
+  await page
+    .getByRole("navigation", { name: "Campaign navigation" })
+    .locator(`[data-section-name="${section}"]`)
+    .click();
+  await content(page).locator(`[data-entity-name="${name}"]`).click();
+  await expect(content(page).getByLabel("Entity name")).toHaveValue(name);
+}
+
+test("an entity page opens its own neighbourhood in the map", async ({ page }) => {
+  await buildChain(page);
+  await openEntity(page, "Characters", "Marrow");
+
+  await content(page).getByTestId("show-in-mind-map").click();
+
+  // The same three as focusing Marrow by hand: him, Greyhaven, Cult — not Ash.
+  await expect(graphNodes(page)).toHaveCount(3);
+  await expect(content(page).getByTestId("focus-summary")).toContainText("3 of 4");
+});
+
+test("clearing the navigated focus stays cleared", async ({ page }) => {
+  await buildChain(page);
+  await openEntity(page, "Characters", "Marrow");
+  await content(page).getByTestId("show-in-mind-map").click();
+  await expect(graphNodes(page)).toHaveCount(3);
+
+  // The focus arrived as a prop, so the GM's own override has to win over it —
+  // otherwise the next render puts Marrow straight back.
+  await content(page).getByTestId("clear-focus").click();
+
+  await expect(graphNodes(page)).toHaveCount(4);
+  await expect(content(page).getByTestId("focus-summary")).toHaveCount(0);
+});
+
+/**
+ * The same way in, from the section cards.
+ *
+ * Reaching an entity's neighbourhood took opening the entity first. The cards
+ * in a section are where the GM is already looking at a list of characters, so
+ * the card carries the control too.
+ */
+
+/** Opens a Canon section's card list from the sidebar. */
+async function openSection(page: Page, section: string) {
+  await page
+    .getByRole("navigation", { name: "Campaign navigation" })
+    .locator(`[data-section-name="${section}"]`)
+    .click();
+}
+
+test("a section card opens that entity's neighbourhood", async ({ page }) => {
+  await buildChain(page);
+  await openSection(page, "Characters");
+
+  await content(page)
+    .getByRole("button", { name: "Show Marrow in the mind map" })
+    .click();
+
+  await expect(graphNodes(page)).toHaveCount(3);
+  await expect(content(page).getByTestId("focus-summary")).toContainText("3 of 4");
+});
+
+test("the section picker on a card does not render its own label", async ({ page }) => {
+  await buildChain(page);
+  await openSection(page, "Characters");
+
+  const picker = content(page).getByRole("combobox", {
+    name: "Move Marrow to another section",
+  });
+
+  // The bug: a 24px-wide select still paints its selected option, so the card
+  // showed the section name clipped to "Charact…" and read as broken text.
+  // Transparent text is what keeps the glyph behind it legible instead.
+  await expect(picker).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+
+  // It still has to say what it does, for anyone who hovers or uses a reader.
+  await expect(picker).toHaveAttribute("title", "Move to another section");
+
+  // And it still works.
+  await picker.selectOption({ label: "Factions" });
+  await expect(content(page).locator('[data-entity-name="Marrow"]')).toHaveCount(0);
 });

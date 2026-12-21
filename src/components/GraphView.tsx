@@ -69,7 +69,15 @@ function layout(
   return positions;
 }
 
-function GraphViewInner() {
+interface GraphViewProps {
+  /**
+   * Opens the map focused on this entity, as the entity page's "Show in mind
+   * map" button does. Changing it refocuses an already-open map.
+   */
+  focusEntityId?: string;
+}
+
+function GraphViewInner({ focusEntityId }: GraphViewProps) {
   const { campaign, entities, entityTypes, typeById } = useCampaign();
   const { navigate } = useNavigation();
 
@@ -83,8 +91,33 @@ function GraphViewInner() {
    * one hop is usually too little to be interesting and three is usually most
    * of the campaign again.
    */
-  const [focusId, setFocusId] = useState<string | null>(null);
   const [hops, setHops] = useState(2);
+
+  /**
+   * Two things can set the focus: navigation, via the entity page's "Show in
+   * mind map", and the picker below. Derived rather than synced in an effect,
+   * which would be a render-then-correct round trip and is what
+   * `react-hooks/set-state-in-effect` is warning about.
+   *
+   * `override.from` records *which* navigated focus the GM's own choice was
+   * made against. So their choice wins while they stay on this map, and
+   * arriving from a different entity wins over a stale choice — without either
+   * one having to clear the other.
+   */
+  const [override, setOverride] = useState<{
+    from: string | undefined;
+    value: string | null;
+  } | null>(null);
+
+  const focusId =
+    override && override.from === focusEntityId
+      ? override.value
+      : (focusEntityId ?? null);
+
+  const setFocusId = useCallback(
+    (value: string | null) => setOverride({ from: focusEntityId, value }),
+    [focusEntityId],
+  );
 
   const campaignId = campaign?.id;
 
@@ -271,7 +304,17 @@ function GraphViewInner() {
    */
   const pinned = useRef(new Map<string, { x: number; y: number }>());
 
-  const handleNodeDragStop = useCallback(
+  /**
+   * Pinned continuously, not only when the drag ends.
+   *
+   * The effect below rewrites every node's position whenever `nodes`
+   * recomputes, and `nodes` recomputes on any live-query update — a mention
+   * reindexing after a note is saved, and later any other writer. Pinning only
+   * at drag stop leaves a window where such an update lands mid-drag and yanks
+   * the node back to its ring position under the cursor. onNodeDrag fires
+   * throughout, so the pin is never behind the pointer.
+   */
+  const handleNodeDrag = useCallback(
     (_event: MouseEvent | TouchEvent, node: Node) => {
       pinned.current.set(node.id, node.position);
     },
@@ -450,7 +493,8 @@ function GraphViewInner() {
           edges={renderedEdges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
-          onNodeDragStop={handleNodeDragStop}
+          onNodeDrag={handleNodeDrag}
+          onNodeDragStop={handleNodeDrag}
           minZoom={0.1}
           proOptions={{ hideAttribution: false }}
           onNodeClick={(_event, node) =>
@@ -470,10 +514,10 @@ function GraphViewInner() {
  * provider has to sit above the component that calls it — so the view proper is
  * `GraphViewInner`, and this is the seam that gives it `fitView`.
  */
-export function GraphView() {
+export function GraphView({ focusEntityId }: GraphViewProps) {
   return (
     <ReactFlowProvider>
-      <GraphViewInner />
+      <GraphViewInner focusEntityId={focusEntityId} />
     </ReactFlowProvider>
   );
 }
