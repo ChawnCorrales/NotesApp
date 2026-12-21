@@ -172,8 +172,31 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
     [],
   );
 
+  /**
+   * Re-points one end of a relationship at a different entity.
+   *
+   * Which end is which matters to the record but not to the GM: they pull the
+   * wrong end off the wrong node and drop it on the right one, and whether
+   * that end is stored as the source or the target is an accident of the
+   * direction they first drew it in.
+   */
+  const repointRelationship = useCallback(
+    (relationshipId: string, end: "source" | "target", entityId: string) => {
+      void updateRelationship(
+        relationshipId,
+        end === "source"
+          ? { sourceEntityId: entityId }
+          : { targetEntityId: entityId },
+      );
+    },
+    [],
+  );
+
   /** Stable, so edges are not told their actions changed on every render. */
-  const edgeActions = useMemo(() => ({ editRelationship }), [editRelationship]);
+  const edgeActions = useMemo(
+    () => ({ editRelationship, repointRelationship }),
+    [editRelationship, repointRelationship],
+  );
 
   /**
    * Two things can set the focus: navigation, via the entity page's "Show in

@@ -921,6 +921,93 @@ test("the Delete key does not remove an entity from the map", async ({
   await expect(graphNodes(page)).toHaveCount(2);
 });
 
+/** Selects a line by clicking it away from its label. */
+async function selectEdge(page: Page) {
+  const on = await pointAlongEdge(page, 0.25);
+  await page.mouse.click(on.x, on.y);
+}
+
+/** Drags one end of the selected line onto a node. */
+async function dragEnd(page: Page, end: "source" | "target", onto: Locator) {
+  const grip = page.locator(`[data-testid="edge-grip-${end}"]`);
+  const from = await grip.boundingBox();
+  const to = await onto.boundingBox();
+  if (!from || !to) throw new Error("grip or target missing");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, {
+    steps: 15,
+  });
+  await page.mouse.up();
+}
+
+/*
+ * "Move a line once it's attached for single corrections." React Flow's own
+ * reconnect anchors sit where the handles are, which is now the whole node —
+ * right under the label, and under the drag that moves the node. These are
+ * drawn at the ends of the line instead, where the GM is looking.
+ */
+test("a selected line offers a grab point at each end", async ({ page }) => {
+  await oneRelationship(page, "owns");
+
+  await expect(page.getByTestId("edge-grip-source")).toHaveCount(0);
+  await selectEdge(page);
+
+  await expect(page.getByTestId("edge-grip-source")).toBeVisible();
+  await expect(page.getByTestId("edge-grip-target")).toBeVisible();
+});
+
+test("an end of a line can be dropped on a different entity", async ({
+  page,
+}) => {
+  await threeEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  const court = graphNodes(page).filter({ hasText: "Hollow Court" });
+  for (const n of [marrow, greyhaven, court]) await settledNodeTransform(n);
+
+  await drawRelationship(page, marrow, greyhaven, "owns");
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+
+  await selectEdge(page);
+  await dragEnd(page, "target", court);
+
+  // Still one relationship, still called the same thing, now joining Marrow
+  // and the Hollow Court.
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+  await expect(content(page).getByText("owns")).toBeVisible();
+
+  await expect
+    .poll(async () => {
+      const edges = await edgeGeometry(page);
+      const names = await graphNodes(page).allInnerTexts();
+      const courtIndex = names.findIndex((n) => n.includes("Hollow Court"));
+      const edge = edges[0];
+      if (!edge || courtIndex < 0) return "no edge";
+      const box = edge.boxes[courtIndex];
+      return onOutline(box, edge.start) || onOutline(box, edge.end)
+        ? "reaches the court"
+        : "still on greyhaven";
+    })
+    .toBe("reaches the court");
+});
+
+test("an end dropped on the far end of its own line changes nothing", async ({
+  page,
+}) => {
+  const { marrow } = await oneRelationship(page, "owns");
+
+  await selectEdge(page);
+  // Source onto the target: a relationship from an entity to itself, which is
+  // the one thing the service refuses outright.
+  await dragEnd(page, "target", marrow);
+
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+  await expect(content(page).getByText("owns")).toBeVisible();
+  await expect(graphNodes(page)).toHaveCount(2);
+});
+
 test("abandoning the dialog records nothing", async ({ page }) => {
   await twoEntities(page);
 

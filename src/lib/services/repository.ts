@@ -1452,13 +1452,20 @@ export async function updateRelationship(
     // leave a nameless edge behind.
     next.relationshipType = next.relationshipType.trim() || "related to";
   }
-  if (
-    next.sourceEntityId &&
-    next.targetEntityId &&
-    next.sourceEntityId === next.targetEntityId
-  ) {
-    return;
+  /*
+   * Checked against the merged record, not the patch. Re-pointing one end of a
+   * line sends only that end, so comparing the patch to itself would miss the
+   * case that matters: dragging an end onto the entity already at the other
+   * end, which is the one relationship createRelationship refuses outright.
+   */
+  if (next.sourceEntityId || next.targetEntityId) {
+    const current = await db.relationships.get(id);
+    if (!current) return;
+    const sourceEntityId = next.sourceEntityId ?? current.sourceEntityId;
+    const targetEntityId = next.targetEntityId ?? current.targetEntityId;
+    if (sourceEntityId === targetEntityId) return;
   }
+
   await db.relationships.update(id, next);
 }
 

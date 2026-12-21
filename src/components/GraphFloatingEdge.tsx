@@ -1,9 +1,11 @@
 "use client";
 
+import { useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   BaseEdge,
   EdgeLabelRenderer,
   useInternalNode,
+  useReactFlow,
   type Edge,
   type EdgeProps,
   type InternalNode,
@@ -42,6 +44,20 @@ export type GraphEdgeData = {
 
 /** How far apart parallel edges are bowed, in pixels at the midpoint. */
 const SPREAD = 38;
+
+/** The visible grab dot, and the rather larger area that actually catches it. */
+const GRIP_R = 5;
+const GRIP_HIT_R = 14;
+
+/**
+ * How far along the line the grab dots sit, away from the node.
+ *
+ * Not on the endpoint itself, which is exactly where the node's border is —
+ * and the border is now one big connection handle, in a layer painted above
+ * the edges. A dot there is unreachable: every press on it lands on the handle
+ * and starts a new connection instead.
+ */
+const GRIP_INSET = 26;
 
 export type GraphFloatingEdgeType = Edge<GraphEdgeData, "floating">;
 
@@ -105,7 +121,13 @@ function bow(
   from: XYPosition,
   to: XYPosition,
   offset: number,
-): { path: string; labelX: number; labelY: number } {
+): {
+  path: string;
+  control: XYPosition;
+  length: number;
+  labelX: number;
+  labelY: number;
+} {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const length = Math.hypot(dx, dy) || 1;
@@ -123,9 +145,25 @@ function bow(
 
   return {
     path: `M${from.x},${from.y} Q${control.x},${control.y} ${to.x},${to.y}`,
+    control,
+    length,
     // The curve at t = 0.5.
     labelX: 0.25 * from.x + 0.5 * control.x + 0.25 * to.x,
     labelY: 0.25 * from.y + 0.5 * control.y + 0.25 * to.y,
+  };
+}
+
+/** A point on the quadratic, so the dots sit on the line rather than beside it. */
+function alongBow(
+  from: XYPosition,
+  control: XYPosition,
+  to: XYPosition,
+  t: number,
+): XYPosition {
+  const mt = 1 - t;
+  return {
+    x: mt * mt * from.x + 2 * mt * t * control.x + t * t * to.x,
+    y: mt * mt * from.y + 2 * mt * t * control.y + t * t * to.y,
   };
 }
 
@@ -136,11 +174,19 @@ export function GraphFloatingEdge({
   markerEnd,
   style,
   data,
+  selected,
 }: EdgeProps<GraphFloatingEdgeType>) {
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
   const actions = useGraphEdgeActions();
   const relationshipId = data?.relationshipId;
+  const { screenToFlowPosition, getNodes } = useReactFlow();
+
+  /** Where the dragged end currently is, while it is being dragged. */
+  const [held, setHeld] = useState<{
+    end: "source" | "target";
+    at: XYPosition;
+  } | null>(null);
 
   // Mid-delete, or before a node is in the store, there is nothing to join.
   if (!sourceNode || !targetNode) return null;
@@ -172,11 +218,144 @@ export function GraphFloatingEdge({
   const handedness = source > target ? -1 : 1;
   const offset = place * SPREAD * handedness;
 
-  const { path, labelX, labelY } = bow(from, to, offset);
+  /*
+   * The held end follows the pointer, so the line itself is the preview. A
+   * separate ghost line would mean two things on screen claiming to be the
+   * same relationship.
+   */
+  const drawnFrom = held?.end === "source" ? held.at : from;
+  const drawnTo = held?.end === "target" ? held.at : to;
+
+  // Straightened while dragging: a bow computed against a moving end reads as
+  // the line writhing rather than following.
+  const { path, labelX, labelY, control, length } = bow(
+    drawnFrom,
+    drawnTo,
+    held ? 0 : offset,
+  );
+
+  /*
+   * Clamped, so on a short line the two dots cannot cross over each other or
+   * pile up in the middle.
+   */
+  const gripT = Math.min(0.32, Math.max(0.06, GRIP_INSET / length));
+
+  /** The entity under a point, if the point is inside one. */
+  function entityAt(at: XYPosition): string | null {
+    for (const node of getNodes()) {
+      const w = node.measured?.width ?? node.width ?? 0;
+      const h = node.measured?.height ?? node.height ?? 0;
+      if (
+        at.x >= node.position.x &&
+        at.x <= node.position.x + w &&
+        at.y >= node.position.y &&
+        at.y <= node.position.y + h
+      ) {
+        return node.id;
+      }
+    }
+    return null;
+  }
+
+  function grab(end: "source" | "target") {
+    return (event: ReactPointerEvent<SVGCircleElement>) => {
+      if (!relationshipId || !actions) return;
+      // React Flow would otherwise read this as a pan or a node drag.
+      event.stopPropagation();
+      event.preventDefault();
+
+      /*
+       * Listened for on the window, not on the dot.
+       *
+       * The dot is only rendered while the line is selected, and the drag can
+       * take the selection with it — at which point a listener living on the
+       * dot would vanish mid-gesture and the drop would never be seen. The
+       * window outlives the thing being dragged.
+       */
+      const move = (e: PointerEvent) => {
+        setHeld({
+          end,
+          at: screenToFlowPosition({ x: e.clientX, y: e.clientY }),
+        });
+      };
+
+      const up = (e: PointerEvent) => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
+        setHeld(null);
+
+        const at = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+        const dropped = entityAt(at);
+        const otherEnd = end === "source" ? target : source;
+        // Dropped on nothing, back where it started, or onto the far end,
+        // which would be a relationship from an entity to itself.
+        if (!dropped || dropped === otherEnd) return;
+        actions.repointRelationship(relationshipId, end, dropped);
+      };
+
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
+    };
+  }
+
+  /*
+   * Offered only on a selected line. Every edge showing grab dots at all times
+   * would speckle the map, and selecting is already how a GM says which line
+   * they mean before pressing Delete.
+   */
+  const grips = (selected || held !== null) && relationshipId && actions;
 
   return (
     <>
       <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} />
+
+      {grips
+        ? (
+            [
+              {
+                end: "source" as const,
+                at: alongBow(drawnFrom, control, drawnTo, gripT),
+              },
+              {
+                end: "target" as const,
+                at: alongBow(drawnFrom, control, drawnTo, 1 - gripT),
+              },
+            ]
+          ).map(({ end, at }) => (
+            <g key={end} className="nopan nodrag">
+              {/*
+                Invisible, and much bigger than it looks: the dot is the
+                signal, this is the target.
+
+                `pointerEvents` is set here because React Flow gives every edge
+                `pointer-events: visibleStroke`, which hit-tests the stroke and
+                nothing else. A circle that is all fill and no stroke is
+                untouchable under that rule.
+              */}
+              <circle
+                cx={at.x}
+                cy={at.y}
+                r={GRIP_HIT_R}
+                fill="transparent"
+                pointerEvents="all"
+                style={{ cursor: "grab" }}
+                data-testid={`edge-grip-${end}`}
+                onPointerDown={grab(end)}
+              />
+              <circle
+                cx={at.x}
+                cy={at.y}
+                r={GRIP_R}
+                fill="var(--bg-raised)"
+                stroke="var(--accent-candle)"
+                strokeWidth={2}
+                pointerEvents="none"
+              />
+            </g>
+          ))
+        : null}
 
       {/*
         Rendered as HTML rather than an SVG <text>, which is what let the old
