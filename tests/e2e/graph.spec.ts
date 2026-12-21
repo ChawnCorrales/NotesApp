@@ -265,6 +265,16 @@ async function twoEntities(page: Page) {
   await expect(graphNodes(page)).toHaveCount(2);
 }
 
+async function threeEntities(page: Page) {
+  await openApp(page);
+  await createEntity(page, "S1", "The shop belongs to Marrow", "Marrow", "Characters");
+  await createEntity(page, "S2", "The road runs to Greyhaven", "Greyhaven", "Locations");
+  await createEntity(page, "S3", "They all fear the Hollow Court", "Hollow Court", "Factions");
+  await settle(page);
+  await openMindMap(page);
+  await expect(graphNodes(page)).toHaveCount(3);
+}
+
 test("zoom survives a category filter", async ({ page }) => {
   await twoEntities(page);
 
@@ -656,6 +666,55 @@ test("every link lands on both of the nodes it joins", async ({ page }) => {
       )
         ? "attached"
         : "floating free";
+    })
+    .toBe("attached");
+});
+
+/*
+ * The same invariant over a fuller map: three nodes, a pair joined twice so
+ * the parallel-edge bow is in play, and a fit-view afterwards to move the
+ * viewport under the edges. Worth its own test because the two-node case
+ * cannot catch an edge that attaches to the wrong node, or one left behind by
+ * a node that moved.
+ */
+test("links stay on their nodes across a busier map", async ({ page }) => {
+  await threeEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  const court = graphNodes(page).filter({ hasText: "Hollow Court" });
+  for (const n of [marrow, greyhaven, court]) await settledNodeTransform(n);
+
+  for (const [from, to, label] of [
+    [marrow, greyhaven, "owns"],
+    [marrow, greyhaven, "works in"],
+    [court, marrow, "hunts"],
+  ] as Array<[Locator, Locator, string]>) {
+    await connect(page, from, to);
+    const dialog = page.getByRole("dialog", { name: "Name this relationship" });
+    await dialog.getByLabel("How are they connected?").fill(label);
+    await dialog.getByTestId("confirm-relationship").click();
+    await expect(dialog).toBeHidden();
+  }
+
+  await expect(page.locator(".react-flow__edge")).toHaveCount(3);
+
+  // Both relationships between the same pair are drawn, not stacked as one.
+  await expect(content(page).getByText("owns")).toBeVisible();
+  await expect(content(page).getByText("works in")).toBeVisible();
+
+  await page.locator(".react-flow__controls-fitview").click();
+
+  await expect
+    .poll(async () => {
+      const edges = await edgeGeometry(page);
+      if (edges.length !== 3) return `saw ${edges.length} edges`;
+      const loose = edges.filter(
+        (e) =>
+          !e.boxes.some((b) => onOutline(b, e.start)) ||
+          !e.boxes.some((b) => onOutline(b, e.end)),
+      );
+      return loose.length === 0 ? "attached" : `${loose.length} floating free`;
     })
     .toBe("attached");
 });
