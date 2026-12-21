@@ -25,12 +25,19 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  type Connection,
   type Edge,
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useLiveQuery } from "dexie-react-hooks";
-import { getCampaignGraph, traverse, type CampaignGraph } from "@/lib/services";
+import {
+  createRelationship,
+  getCampaignGraph,
+  traverse,
+  type CampaignGraph,
+} from "@/lib/services";
+import { ConnectEntitiesDialog } from "./ConnectEntitiesDialog";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 
@@ -92,6 +99,27 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
    * of the campaign again.
    */
   const [hops, setHops] = useState(2);
+
+  /**
+   * A connection the GM has drawn but not yet named.
+   *
+   * Dragging between two handles used to do nothing at all: React Flow renders
+   * the handles on its default nodes, and without an onConnect the gesture was
+   * simply discarded. It now opens the dialog that asks what the connection
+   * means, because a relationship without a type is not canon, it is a guess.
+   */
+  const [pending, setPending] = useState<{
+    source: string;
+    target: string;
+  } | null>(null);
+
+  const handleConnect = useCallback((connection: Connection) => {
+    const { source, target } = connection;
+    // A self-connection is the one thing createRelationship refuses outright,
+    // so there is nothing to ask about.
+    if (!source || !target || source === target) return;
+    setPending({ source, target });
+  }, []);
 
   /**
    * Two things can set the focus: navigation, via the entity page's "Show in
@@ -262,8 +290,14 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
           visible.has(edge.sourceEntityId) && visible.has(edge.targetEntityId),
       )
       .filter((edge) => showCoOccurrence || edge.kind === "stated")
-      .map((edge) => ({
-        id: `${edge.kind}-${edge.sourceEntityId}-${edge.targetEntityId}`,
+      .map((edge, index) => ({
+        /*
+         * Indexed, because the pair alone is not unique. A GM may state that
+         * Marrow works in Greyhaven *and* owns it; both are real, and keying
+         * on the pair collapsed them onto one id, which React Flow treats as
+         * the same edge.
+         */
+        id: `${edge.kind}-${edge.sourceEntityId}-${edge.targetEntityId}-${index}`,
         source: edge.sourceEntityId,
         target: edge.targetEntityId,
         ...(edge.kind === "stated"
@@ -495,6 +529,7 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
           onEdgesChange={onEdgesChange}
           onNodeDrag={handleNodeDrag}
           onNodeDragStop={handleNodeDrag}
+          onConnect={handleConnect}
           minZoom={0.1}
           proOptions={{ hideAttribution: false }}
           onNodeClick={(_event, node) =>
@@ -505,6 +540,29 @@ function GraphViewInner({ focusEntityId }: GraphViewProps) {
           <Controls showInteractive={false} />
         </ReactFlow>
       </div>
+
+      {pending && (
+        <ConnectEntitiesDialog
+          sourceName={
+            entities.find((e) => e.id === pending.source)?.name ?? "this entity"
+          }
+          targetName={
+            entities.find((e) => e.id === pending.target)?.name ?? "that entity"
+          }
+          onClose={() => setPending(null)}
+          onConfirm={(relationshipType) => {
+            if (campaignId) {
+              void createRelationship({
+                campaignId,
+                sourceEntityId: pending.source,
+                targetEntityId: pending.target,
+                relationshipType,
+              });
+            }
+            setPending(null);
+          }}
+        />
+      )}
     </div>
   );
 }

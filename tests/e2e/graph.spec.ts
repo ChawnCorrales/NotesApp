@@ -438,3 +438,68 @@ test("the section picker on a card does not render its own label", async ({ page
   await picker.selectOption({ label: "Factions" });
   await expect(content(page).locator('[data-entity-name="Marrow"]')).toHaveCount(0);
 });
+
+/**
+ * Drawing a relationship on the map (the connector handles).
+ *
+ * The handles were always rendered — React Flow puts them on its default nodes
+ * — but nothing listened, so dragging between two entities was a gesture that
+ * did nothing at all. It now asks what the connection means, because a
+ * relationship with no type is a guess rather than canon.
+ */
+
+/** Drags from one node's source handle to another's target handle. */
+async function connect(page: Page, from: Locator, to: Locator) {
+  const a = await from.locator(".react-flow__handle.source").boundingBox();
+  const b = await to.locator(".react-flow__handle.target").boundingBox();
+  if (!a || !b) throw new Error("connector handles not found on the nodes");
+
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 15 });
+  await page.mouse.up();
+}
+
+test("dragging between two nodes records a relationship", async ({ page }) => {
+  await twoEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  await settledNodeTransform(marrow);
+  await settledNodeTransform(greyhaven);
+
+  // Nothing connects them yet: they are named in separate notes.
+  await expect(page.locator(".react-flow__edge")).toHaveCount(0);
+
+  await connect(page, marrow, greyhaven);
+
+  const dialog = page.getByRole("dialog", { name: "Name this relationship" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("How are they connected?").fill("owns");
+  await dialog.getByTestId("confirm-relationship").click();
+
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+  await expect(content(page).getByText("owns")).toBeVisible();
+});
+
+test("abandoning the dialog records nothing", async ({ page }) => {
+  await twoEntities(page);
+
+  const marrow = graphNodes(page).filter({ hasText: "Marrow" });
+  const greyhaven = graphNodes(page).filter({ hasText: "Greyhaven" });
+  await settledNodeTransform(marrow);
+  await settledNodeTransform(greyhaven);
+
+  await connect(page, marrow, greyhaven);
+  await expect(
+    page.getByRole("dialog", { name: "Name this relationship" }),
+  ).toBeVisible();
+
+  // Drawing a line and thinking better of it must not leave canon behind.
+  await page.keyboard.press("Escape");
+
+  await expect(
+    page.getByRole("dialog", { name: "Name this relationship" }),
+  ).toHaveCount(0);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(0);
+});
