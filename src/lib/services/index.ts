@@ -84,6 +84,7 @@ export {
   listEntities,
   listEntitiesOfType,
   listAliasesForEntity,
+  listGraphPositions,
 } from "./reads";
 
 /* ------------------------------------ metadata: sections, groups, tasks */
@@ -129,7 +130,15 @@ export { syncTasksForNote } from "./repository";
 export { listTasks, listEntityTypesUnordered } from "./reads";
 
 /* --------------------------------------------------------- relationships */
-export { createRelationship, deleteRelationship } from "./repository";
+export {
+  clearGraphPositions,
+  createRelationship,
+  deleteRelationship,
+  restoreGraphPositions,
+  restoreRelationship,
+  saveGraphPosition,
+  updateRelationship,
+} from "./repository";
 export {
   getEntityRelationships,
   listRelationships,

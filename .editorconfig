@@ -1,0 +1,8 @@
+root = true
+
+# Editors write LF from the start, so files do not need fixing after the fact.
+# Pairs with .gitattributes, which is what enforces it at the git level.
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true

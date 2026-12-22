@@ -21,6 +21,7 @@ import type {
   EntityType,
   EntityTypeHint,
   Folder,
+  GraphNodePosition,
   ID,
   Note,
   Relationship,
@@ -1410,8 +1411,115 @@ export async function createRelationship({
   return relationship;
 }
 
-export async function deleteRelationship(id: ID): Promise<void> {
+/**
+ * Removes a relationship, handing back what was removed.
+ *
+ * The record comes back so the caller can offer to put it right again. The map
+ * deletes on a single keypress, and without a way back that is a sharp edge on
+ * canon the GM wrote by hand.
+ */
+/**
+ * Remembers where the GM put one node.
+ *
+ * Written on drag stop rather than on every frame of the drag: the position
+ * that matters is where they let go, and a write per frame would be hundreds
+ * of them for one gesture.
+ */
+export async function saveGraphPosition({
+  campaignId,
+  entityId,
+  x,
+  y,
+}: {
+  campaignId: ID;
+  entityId: ID;
+  x: number;
+  y: number;
+}): Promise<void> {
+  await db.graphPositions.put({
+    id: entityId,
+    campaignId,
+    x,
+    y,
+    updatedAt: Date.now(),
+  });
+}
+
+/**
+ * Forgets every hand-placed position on one campaign's map.
+ *
+ * The way back from an arrangement the GM no longer wants. Without it, saving
+ * positions would be a one-way door: once a node has been dragged it would sit
+ * where it was left for good, even as the campaign grows around it.
+ */
+export async function clearGraphPositions(
+  campaignId: ID,
+): Promise<GraphNodePosition[]> {
+  const held = await db.graphPositions
+    .where("campaignId")
+    .equals(campaignId)
+    .toArray();
+  await db.graphPositions.bulkDelete(held.map((p) => p.id));
+  return held;
+}
+
+/** Puts a cleared arrangement back, exactly as it was. */
+export async function restoreGraphPositions(
+  positions: GraphNodePosition[],
+): Promise<void> {
+  await db.graphPositions.bulkPut(positions);
+}
+
+export async function deleteRelationship(id: ID): Promise<Relationship | null> {
+  const existing = (await db.relationships.get(id)) ?? null;
   await db.relationships.delete(id);
+  return existing;
+}
+
+/**
+ * Puts a deleted relationship back exactly as it was, id included.
+ *
+ * Re-creating it would mint a new id, which is the wrong answer for undo:
+ * anything still holding the old one — a selection, a pending edit — would be
+ * pointing at a record that no longer exists.
+ */
+export async function restoreRelationship(
+  relationship: Relationship,
+): Promise<void> {
+  await db.relationships.put(relationship);
+}
+
+/** Changes a relationship's label, or which entities it joins. */
+export async function updateRelationship(
+  id: ID,
+  patch: Partial<
+    Pick<
+      Relationship,
+      "relationshipType" | "description" | "sourceEntityId" | "targetEntityId"
+    >
+  >,
+): Promise<void> {
+  const next = { ...patch };
+  if (typeof next.relationshipType === "string") {
+    // Same fallback createRelationship applies, so an emptied label does not
+    // leave a nameless edge behind.
+    next.relationshipType = next.relationshipType.trim() || "related to";
+  }
+  /*
+   * Checked against the merged record, not the patch. Re-pointing one end of a
+   * line sends only that end, so comparing the patch to itself would miss the
+   * case that matters: dragging an end onto the entity already at the other
+   * end, which is the one relationship createRelationship refuses outright.
+   */
+  if (next.sourceEntityId || next.targetEntityId) {
+    const current = await db.relationships.get(id);
+    if (!current) return;
+    const sourceEntityId = next.sourceEntityId ?? current.sourceEntityId;
+    const targetEntityId = next.targetEntityId ?? current.targetEntityId;
+    if (sourceEntityId === targetEntityId) return;
+  }
+
+  await db.relationships.update(id, next);
 }
 
 /* ------------------------------------------------------------------ tasks */
