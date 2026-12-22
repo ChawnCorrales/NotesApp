@@ -16,6 +16,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   content,
+  dragOnto,
   createEntityFromTrailingWord,
   createNote,
   openApp,
@@ -63,7 +64,7 @@ test("a reordered section slides to its new place", async ({ page }) => {
   await openApp(page);
   expect(await slides(page)).toBe(0);
 
-  await section(page, "Characters").dragTo(section(page, "Factions"));
+  await dragOnto(page, section(page, "Characters"), section(page, "Factions"));
   await expect
     .poll(async () => (await sidebarOrder(page))[0])
     .toBe("Player Characters");
@@ -77,7 +78,7 @@ test("nothing slides for a GM who asked for less movement", async ({ page }) => 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openApp(page);
 
-  await section(page, "Characters").dragTo(section(page, "Factions"));
+  await dragOnto(page, section(page, "Characters"), section(page, "Factions"));
   await expect
     .poll(async () => (await sidebarOrder(page))[0])
     .toBe("Player Characters");
@@ -96,7 +97,7 @@ test("the Canon grid slides its cards too", async ({ page }) => {
     content(page).locator(`[data-testid='canon-section'][data-section-name='${name}']`);
 
   const before = await slides(page);
-  await card("Quests").dragTo(card("Characters"));
+  await dragOnto(page, card("Quests"), card("Characters"));
   await expect
     .poll(async () =>
       content(page)

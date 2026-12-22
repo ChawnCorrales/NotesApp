@@ -30,6 +30,7 @@ import {
 } from "@/lib/dnd";
 import { accentVar } from "@/lib/theme/palette";
 import { useReorderAnimation } from "./reorder-animation";
+import { useSortPreview } from "./sort-preview";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 import { ImportMarkdown } from "./ImportMarkdown";
@@ -46,57 +47,53 @@ export function Sidebar() {
   /** Section currently under a dragged entity, for the drop highlight. */
   const [dropTarget, setDropTarget] = useState<string | null>(null);
 
-  /**
-   * The section being dragged to a new place in the order, if any.
+  /*
+   * The visible sections, and every section, both in stored order.
    *
-   * Separate from `dropTarget`, which marks a section an *entity* is about to
-   * be filed into. The same row answers both gestures, and they mean opposite
-   * things — one moves the row, the other moves something into it — so they
-   * are shown differently and tracked apart.
+   * Hidden ones are not on screen but are still in the order, and still have
+   * to come back out of it with their places intact.
    */
-  const [movingSection, setMovingSection] = useState<string | null>(null);
-  const [sectionTarget, setSectionTarget] = useState<string | null>(null);
+  const listed = useMemo(
+    () => entityTypes.filter((type) => !type.hidden),
+    [entityTypes],
+  );
+  const listedIds = useMemo(() => listed.map((type) => type.id), [listed]);
+  const allIds = useMemo(() => entityTypes.map((type) => type.id), [entityTypes]);
 
   /*
-   * The sections slide to their new places rather than jumping.
+   * Reordering by drag and by keyboard, through one order.
    *
-   * Reordering is now a drag, and a drag that ends in a redrawn list makes the
-   * GM check what they just did. Watching the row travel answers that without
-   * being read.
-   */
-  const sectionOrder = entityTypes.map((type) => type.id).join();
-  const placeSection = useReorderAnimation(sectionOrder);
-
-  const clearSectionDrag = useCallback(() => {
-    setMovingSection(null);
-    setSectionTarget(null);
-  }, []);
-
-  /**
-   * Moves a section to where another one sits, and shifts the rest along.
-   *
-   * Dropping on a row means taking that row's place, which is the same rule
-   * the Canon grid follows — the two have to agree, because they are the same
-   * list and the GM will use whichever is in front of them.
+   * `sorting.order` is provisional while a section is in hand: the rows part
+   * as the pointer crosses them, so the list the GM is looking at mid-drag is
+   * the list that will be stored. Dropping on a row means taking that row's
+   * place, which is the rule the Canon grid follows too — the two have to
+   * agree, because they are the same list and the GM will use whichever is in
+   * front of them.
    *
    * The whole order is written rather than the one row that moved, so what is
    * stored cannot drift from what is on screen.
    */
-  const moveSection = useCallback(
-    async (movedId: string, targetId: string) => {
-      if (movedId === targetId) return;
+  const sorting = useSortPreview({
+    dragType: DRAG_SECTION,
+    shown: listedIds,
+    full: allIds,
+    commit: reorderEntityTypes,
+  });
 
-      const ordered = [...entityTypes].sort((a, b) => a.sortOrder - b.sortOrder);
-      const from = ordered.findIndex((t) => t.id === movedId);
-      const to = ordered.findIndex((t) => t.id === targetId);
-      if (from === -1 || to === -1) return;
+  const sections = useMemo(() => {
+    const byId = new Map(listed.map((type) => [type.id, type]));
+    return sorting.order
+      .map((id) => byId.get(id))
+      .filter((type): type is (typeof listed)[number] => Boolean(type));
+  }, [listed, sorting.order]);
 
-      const [moved] = ordered.splice(from, 1);
-      ordered.splice(to, 0, moved);
-      await reorderEntityTypes(ordered.map((t) => t.id));
-    },
-    [entityTypes],
-  );
+  /*
+   * The sections slide to their new places rather than jumping — including
+   * while one is being dragged, which is what turns the drag itself into the
+   * answer to "where is this going to end up".
+   */
+  const placeSection = useReorderAnimation(sorting.order.join());
+
   /** Collection currently under a drag. Separate, so only one lights up. */
   const [collectionTarget, setCollectionTarget] = useState<string | null>(null);
 
@@ -219,16 +216,17 @@ export function Sidebar() {
           >
             ❦ All sections
           </Item>
-          {entityTypes
-            .filter((type) => !type.hidden)
-            .map((type) => {
+          {/* The list takes a section drag, not the rows — see
+              `useSortPreview` on why a row that moves cannot answer one. */}
+          <div {...sorting.containerProps} className="relative">
+            {sorting.shield}
+            {sections.map((type) => {
               const members = entitiesByType.get(type.id) ?? [];
               const active =
                 current.kind === "section" && current.entityTypeId === type.id;
 
               const isDropTarget = dropTarget === type.id;
-              const isMoving = movingSection === type.id;
-              const isSectionTarget = sectionTarget === type.id;
+              const isMoving = sorting.moving === type.id;
 
               return (
                 <button
@@ -245,52 +243,47 @@ export function Sidebar() {
                     }
                   }}
                   /*
-                    A section can be picked up and dropped on another to put it
-                    there. Reordering was buttons-only in the Canon grid and
-                    nothing at all here, which made the sidebar — the list the
-                    GM actually looks at — the one place its order could not be
-                    changed.
+                    Reordering from the keyboard, which dragging cannot be made
+                    to do — §48 puts accessibility ahead of polish, and this
+                    list had no keyboard path to its own order at all. Alt is
+                    what keeps it from fighting the arrow keys, which belong to
+                    moving *through* the list rather than rearranging it;
+                    Alt+Left and Alt+Right are the browser's own history
+                    shortcuts, so a vertical list takes up and down.
                   */
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData(DRAG_SECTION, type.id);
-                    e.dataTransfer.effectAllowed = "move";
-                    setMovingSection(type.id);
+                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                  title={`${type.name} — Alt+↑ or Alt+↓ to move`}
+                  onKeyDown={(e) => {
+                    if (!e.altKey) return;
+                    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                    e.preventDefault();
+                    sorting.nudge(type.id, e.key === "ArrowUp" ? -1 : 1);
                   }}
-                  onDragEnd={clearSectionDrag}
                   /*
-                    Two kinds of drag land here and mean opposite things: a
-                    section lands *as* this row, an entity lands *in* it. A note
-                    from the folder tree is neither, so it is simply not a valid
-                    drop and the browser says so rather than this handler having
-                    to.
+                    A section can be picked up and dropped elsewhere in the list
+                    to put it there. Reordering was buttons-only in the Canon
+                    grid and nothing at all here, which made the sidebar — the
+                    list the GM actually looks at — the one place its order
+                    could not be changed.
+
+                    Two kinds of drag land on these rows and mean opposite
+                    things: a section lands *as* a row, an entity lands *in* one.
+                    Only the second is answered here — a section drag belongs to
+                    the list as a whole, because the rows move while one is in
+                    hand, and `useSortPreview` explains why that stops a row from
+                    being able to answer for itself. A note from the folder tree
+                    is neither, so it is simply not a valid drop and the browser
+                    says so rather than this handler having to.
                   */
+                  {...sorting.rowProps(type.id)}
                   onDragOver={(e) => {
-                    if (carries(e, DRAG_SECTION)) {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = "move";
-                      setSectionTarget(type.id);
-                      return;
-                    }
                     if (!carries(e, DRAG_ENTITY)) return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
                     setDropTarget(type.id);
                   }}
-                  onDragLeave={() => {
-                    setDropTarget(null);
-                    setSectionTarget((current) =>
-                      current === type.id ? null : current,
-                    );
-                  }}
+                  onDragLeave={() => setDropTarget(null)}
                   onDrop={(e) => {
-                    if (carries(e, DRAG_SECTION)) {
-                      e.preventDefault();
-                      const movedId = e.dataTransfer.getData(DRAG_SECTION);
-                      clearSectionDrag();
-                      if (movedId) void moveSection(movedId, type.id);
-                      return;
-                    }
                     if (!carries(e, DRAG_ENTITY)) return;
                     e.preventDefault();
                     setDropTarget(null);
@@ -298,23 +291,25 @@ export function Sidebar() {
                     if (entityId) void updateEntity(entityId, { entityTypeId: type.id });
                   }}
                   /*
-                    The two drops are shown differently because they do
-                    different things. An entity landing *in* a section fills
-                    the row, the way a folder lights up to receive a note; a
-                    section landing *as* this row marks its edge, which is
-                    where the dragged one is about to sit. The row being
-                    carried fades, so it is clear what is in hand.
+                    An entity landing *in* a section fills the row, the way a
+                    folder lights up to receive a note. A section landing *as*
+                    this row needs no mark of its own: the rows have already
+                    parted to leave the gap it would drop into, which says the
+                    same thing without competing with the entity highlight for
+                    the same strip of colour. The row being carried fades, so
+                    it is clear what is in hand.
+
+                    Out of hit-testing while a section is in hand, so that a row
+                    sliding under the pointer cannot steal the drop from the list.
                   */
                   className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm transition-colors ${
                     isMoving ? "opacity-40" : ""
                   } ${
-                    isSectionTarget
-                      ? "ring-1 ring-candle bg-raised text-ink"
-                      : isDropTarget
-                        ? "bg-candle/20 text-candle ring-1 ring-candle/60"
-                        : active
-                          ? "bg-raised text-candle"
-                          : "text-ink-muted hover:bg-raised hover:text-ink"
+                    isDropTarget
+                      ? "bg-candle/20 text-candle ring-1 ring-candle/60"
+                      : active
+                        ? "bg-raised text-candle"
+                        : "text-ink-muted hover:bg-raised hover:text-ink"
                   }`}
                 >
                   <span
@@ -328,6 +323,7 @@ export function Sidebar() {
                 </button>
               );
             })}
+          </div>
         </Section>
 
         <div className="mt-3">

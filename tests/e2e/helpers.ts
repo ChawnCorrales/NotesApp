@@ -6,7 +6,7 @@
  * fails the test rather than being routed around.
  */
 
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** Debounced save (600ms) plus the reindex pass (400ms), with headroom. */
 export const SETTLE_MS = 1_600;
@@ -160,4 +160,64 @@ export async function readStore(page: Page, storeName: string): Promise<unknown[
       tx.onsuccess = () => resolve(tx.result as unknown[]);
     });
   }, storeName);
+}
+
+/**
+ * Picks one element up and carries it onto another, without letting go.
+ *
+ * Driven a step at a time rather than with `locator.dragTo`, which cannot be
+ * used on a list that rearranges itself while it is being dragged.
+ *
+ * `dragTo` hovers the target as its last act, and hovering asserts that the
+ * element would actually receive the pointer — which a reordering list denies
+ * on purpose, because while a drag is live the list covers its own rows so
+ * that nothing sliding under the pointer can steal the drop. The assertion
+ * never comes good and the call times out.
+ *
+ * A pointer is not actionability-checked, so this does what one does: press
+ * and travel.
+ *
+ * Leaving the drag in hand is what lets a test look at the list mid-gesture,
+ * which is the whole point of the preview. Release with `page.mouse.up()`, or
+ * use `dragOnto` where only the outcome matters.
+ */
+export async function liftOnto(
+  page: Page,
+  source: Locator,
+  target: Locator,
+): Promise<void> {
+  await source.hover();
+  const lift = await source.boundingBox();
+  if (!lift) throw new Error("nothing to pick up: source has no box");
+  const start = { x: lift.x + lift.width / 2, y: lift.y + lift.height / 2 };
+  await page.mouse.down();
+
+  /*
+   * Measured after the press, not before it. Hovering the source may scroll it
+   * into view, which moves the target too and leaves a box taken earlier
+   * pointing at empty space. Nothing has been dragged yet at this point, so
+   * the list is still arranged the way the test found it.
+   */
+  const landing = await target.boundingBox();
+  if (!landing) throw new Error("the drag has nowhere to land: target has no box");
+  /*
+   * Two moves rather than one, because Chromium is free to coalesce the steps
+   * of a single move into one `dragover` and a list that rearranges itself
+   * needs more than one of them. A pointer in a real hand is sampled dozens of
+   * times crossing a list, so this is the harness being made to behave like a
+   * hand rather than an allowance the feature needs.
+   */
+  const to = { x: landing.x + landing.width / 2, y: landing.y + landing.height / 2 };
+  await page.mouse.move((start.x + to.x) / 2, (start.y + to.y) / 2, { steps: 5 });
+  await page.mouse.move(to.x, to.y, { steps: 5 });
+}
+
+/** Picks one element up, carries it onto another and lets go. */
+export async function dragOnto(
+  page: Page,
+  source: Locator,
+  target: Locator,
+): Promise<void> {
+  await liftOnto(page, source, target);
+  await page.mouse.up();
 }

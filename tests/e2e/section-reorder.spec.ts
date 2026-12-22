@@ -15,6 +15,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   content,
+  dragOnto,
   createEntityFromTrailingWord,
   createNote,
   openApp,
@@ -78,7 +79,7 @@ test("a section dragged onto another takes its place", async ({ page }) => {
     "Factions",
   ]);
 
-  await section(page, "Characters").dragTo(section(page, "Factions"));
+  await dragOnto(page, section(page, "Characters"), section(page, "Factions"));
 
   await expect
     .poll(async () => (await sidebarOrder(page)).slice(0, 4))
@@ -90,7 +91,7 @@ test("dragging a section upwards puts it above the one it landed on", async ({
 }) => {
   await openApp(page);
 
-  await section(page, "Factions").dragTo(section(page, "Characters"));
+  await dragOnto(page, section(page, "Factions"), section(page, "Characters"));
 
   await expect
     .poll(async () => (await sidebarOrder(page)).slice(0, 4))
@@ -99,7 +100,7 @@ test("dragging a section upwards puts it above the one it landed on", async ({
 
 test("the new order is still there after a reload", async ({ page }) => {
   await openApp(page);
-  await section(page, "Locations").dragTo(section(page, "Characters"));
+  await dragOnto(page, section(page, "Locations"), section(page, "Characters"));
   await expect
     .poll(async () => (await sidebarOrder(page))[0])
     .toBe("Locations");
@@ -115,7 +116,7 @@ test("the new order is still there after a reload", async ({ page }) => {
  */
 test("the Canon grid shows an order set from the sidebar", async ({ page }) => {
   await openApp(page);
-  await section(page, "Items").dragTo(section(page, "Characters"));
+  await dragOnto(page, section(page, "Items"), section(page, "Characters"));
   await expect.poll(async () => (await sidebarOrder(page))[0]).toBe("Items");
 
   await openCanon(page);
@@ -130,10 +131,16 @@ test("a section dragged in the Canon grid moves the sidebar too", async ({
 
   const card = (name: string) =>
     content(page).locator(`[data-testid='canon-section'][data-section-name='${name}']`);
-  await card("Quests").dragTo(card("Characters"));
+  await dragOnto(page, card("Quests"), card("Characters"));
 
-  await expect.poll(async () => (await gridOrder(page))[0]).toBe("Quests");
-  expect((await sidebarOrder(page))[0]).toBe("Quests");
+  /*
+   * The sidebar is what is polled, not the grid. The grid shows the GM where
+   * the card is going while it is still in hand, so its own order says only
+   * that it drew the preview — the sidebar changing is what says the order was
+   * actually written down and read back.
+   */
+  await expect.poll(async () => (await sidebarOrder(page))[0]).toBe("Quests");
+  expect((await gridOrder(page))[0]).toBe("Quests");
 });
 
 /*
@@ -203,4 +210,103 @@ test("a card picked up and abandoned does not move on the next drop", async ({
   await draggableNote(page, "Session 1").dragTo(card("Factions"));
 
   expect(await gridOrder(page)).toEqual(orderBefore);
+});
+
+/*
+ * Reordering without a mouse.
+ *
+ * Dragging cannot be done from a keyboard at all, and the arrow buttons that
+ * stood in for it exist only on the Canon grid — so the sidebar, which is the
+ * list the GM actually looks at, had no keyboard path to its own order. §48
+ * puts accessibility ahead of polish.
+ *
+ * Alt is what keeps the gesture from fighting the arrow keys, which belong to
+ * moving *through* a list rather than rearranging it.
+ */
+test("Alt and an arrow key move a section through the sidebar", async ({ page }) => {
+  await openApp(page);
+  expect((await sidebarOrder(page)).slice(0, 2)).toEqual([
+    "Characters",
+    "Player Characters",
+  ]);
+
+  await section(page, "Characters").focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect
+    .poll(async () => (await sidebarOrder(page)).slice(0, 2))
+    .toEqual(["Player Characters", "Characters"]);
+
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect
+    .poll(async () => (await sidebarOrder(page)).slice(0, 2))
+    .toEqual(["Characters", "Player Characters"]);
+});
+
+/*
+ * The row keeps the focus as it travels, so the next press moves the same
+ * section again. Losing it would make the keys usable once and then send the
+ * GM hunting for where the row went.
+ */
+test("focus follows the section that moved", async ({ page }) => {
+  await openApp(page);
+
+  await section(page, "Characters").focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await page.keyboard.press("Alt+ArrowDown");
+
+  await expect
+    .poll(async () => (await sidebarOrder(page)).slice(0, 3))
+    .toEqual(["Player Characters", "Locations", "Characters"]);
+  await expect(section(page, "Characters")).toBeFocused();
+});
+
+test("a section moved by keyboard is still there after a reload", async ({ page }) => {
+  await openApp(page);
+
+  await section(page, "Locations").focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(async () => (await sidebarOrder(page))[1]).toBe("Locations");
+
+  await page.reload();
+  await expect(section(page, "Locations")).toBeVisible();
+  expect((await sidebarOrder(page)).slice(0, 3)).toEqual([
+    "Characters",
+    "Locations",
+    "Player Characters",
+  ]);
+});
+
+/* The order is the GM's, so it changes only when they ask it to. */
+test("an arrow key on its own moves nothing", async ({ page }) => {
+  await openApp(page);
+  const before = await sidebarOrder(page);
+
+  await section(page, "Characters").focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+
+  expect(await sidebarOrder(page)).toEqual(before);
+});
+
+/* Nowhere to go, rather than wrapping round to the other end. */
+test("the first section cannot be moved any higher", async ({ page }) => {
+  await openApp(page);
+  const before = await sidebarOrder(page);
+
+  await section(page, "Characters").focus();
+  await page.keyboard.press("Alt+ArrowUp");
+
+  expect(await sidebarOrder(page)).toEqual(before);
+  await expect(section(page, "Characters")).toBeFocused();
+});
+
+test("a keyboard move shows in the Canon grid too", async ({ page }) => {
+  await openApp(page);
+
+  await section(page, "Quests").focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(async () => (await sidebarOrder(page))[5]).toBe("Quests");
+
+  await openCanon(page);
+  expect((await gridOrder(page))[5]).toBe("Quests");
 });

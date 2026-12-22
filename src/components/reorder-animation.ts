@@ -23,6 +23,14 @@ const SLIDE_EASING = "cubic-bezier(0.2, 0, 0, 1)";
 /** Below this, the move is not worth watching and may be a rounding artefact. */
 const WORTH_MOVING = 1;
 
+/** Where a row sits once everything has settled, in viewport coordinates. */
+interface Slot {
+  left: number;
+  top: number;
+}
+
+const STILL: Slot = { left: 0, top: 0 };
+
 /**
  * Whether the GM has asked their system for less movement.
  *
@@ -40,6 +48,24 @@ function wantsStillness(): boolean {
 }
 
 /**
+ * How far a slide still in flight has this row pushed off its slot.
+ *
+ * Only ever asked of a row whose slide is still running, because it costs a
+ * style recalculation and is zero the rest of the time.
+ */
+function displacement(element: HTMLElement): Slot {
+  if (typeof DOMMatrixReadOnly !== "function") return STILL;
+  const transform = getComputedStyle(element).transform;
+  if (!transform || transform === "none") return STILL;
+  try {
+    const matrix = new DOMMatrixReadOnly(transform);
+    return { left: matrix.m41, top: matrix.m42 };
+  } catch {
+    return STILL;
+  }
+}
+
+/**
  * Animates registered elements to their new positions when `order` changes.
  *
  * `order` is whatever states the current arrangement — ids joined together is
@@ -51,8 +77,9 @@ function wantsStillness(): boolean {
  */
 export function useReorderAnimation(order: string) {
   const elements = useRef(new Map<string, HTMLElement>());
-  const places = useRef(new Map<string, DOMRect>());
+  const places = useRef(new Map<string, Slot>());
   const refs = useRef(new Map<string, (el: HTMLElement | null) => void>());
+  const running = useRef(new Map<string, Animation>());
   const previous = useRef(order);
 
   useLayoutEffect(() => {
@@ -60,23 +87,51 @@ export function useReorderAnimation(order: string) {
     previous.current = order;
 
     for (const [id, element] of elements.current) {
+      /*
+       * A row may still be travelling from the last reorder. Dragging one tile
+       * over another reorders the preview every time the pointer crosses a
+       * tile, so slides overlapping is the normal case rather than the odd one.
+       *
+       * Two things follow from it. `getBoundingClientRect` reports where the
+       * row is drawn, transform included — so the slot it is heading for is
+       * that rect less however far the slide currently has it pushed off, and
+       * recording the drawn position instead would poison every later
+       * comparison. And the next slide has to start from where the row looks
+       * to be rather than from the slot it was last given, or it would jump
+       * back before setting off.
+       */
+      const slide = running.current.get(id);
+      const carried =
+        slide && slide.playState === "running" ? displacement(element) : STILL;
+
+      const rect = element.getBoundingClientRect();
+      const after: Slot = {
+        left: rect.left - carried.left,
+        top: rect.top - carried.top,
+      };
+
       const before = places.current.get(id);
-      const after = element.getBoundingClientRect();
       places.current.set(id, after);
 
       // A row that has only just appeared has nowhere to travel from.
       if (!reordered || !before || wantsStillness()) continue;
 
-      const dx = before.left - after.left;
-      const dy = before.top - after.top;
+      const dx = before.left - after.left + carried.left;
+      const dy = before.top - after.top + carried.top;
       if (Math.abs(dx) < WORTH_MOVING && Math.abs(dy) < WORTH_MOVING) continue;
 
-      element.animate(
-        [
-          { transform: `translate(${dx}px, ${dy}px)` },
-          { transform: "translate(0px, 0px)" },
-        ],
-        { duration: SLIDE_MS, easing: SLIDE_EASING },
+      // Cancelled only once there is a replacement to put in its place, so an
+      // unrelated re-render never snaps a row out of mid-slide.
+      slide?.cancel();
+      running.current.set(
+        id,
+        element.animate(
+          [
+            { transform: `translate(${dx}px, ${dy}px)` },
+            { transform: "translate(0px, 0px)" },
+          ],
+          { duration: SLIDE_MS, easing: SLIDE_EASING },
+        ),
       );
     }
   });
@@ -91,7 +146,7 @@ export function useReorderAnimation(order: string) {
      * React hands a callback ref `null` when it detaches, and this kept no
      * callback once that happened — so the next render built a new function,
      * whose new identity made React detach and reattach again, every render,
-     * for ever. Each of those detaches cleared the row’s remembered position,
+     * for ever. Each of those detaches cleared the row's remembered position,
      * so by the time an order actually changed there was nothing to compare
      * against and nothing ever moved. Development double-invokes refs on
      * mount, which was enough to start it.
