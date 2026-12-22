@@ -175,3 +175,86 @@ test("the sidebar can be hidden from the View menu", async ({ page }) => {
 
   await expect(sidebar).toBeHidden();
 });
+
+/*
+ * Reaching the mind map.
+ *
+ * It is the view the GM comes back to between everything else, and every way
+ * of getting to it — the sidebar, the View menu, the palette — hands the
+ * current tab over, so whatever was being read has to be found again
+ * afterwards. The button in the top bar takes them to the map's own tab.
+ */
+test("the top bar opens the mind map without closing what was open", async ({
+  page,
+}) => {
+  await openApp(page);
+  await createNote(page, "Session 1");
+  await expect(tabs(page)).toHaveCount(1);
+
+  await page.getByTestId("open-mind-map").click();
+
+  await expect(page.getByText("The map is empty.")).toBeVisible();
+  await expect(tabs(page)).toHaveCount(2);
+
+  // The note is still where it was, rather than having been navigated away.
+  await tabs(page).first().click();
+  await expect(page.getByLabel("Note title")).toHaveValue("Session 1");
+});
+
+/* Otherwise every trip to the map would leave another copy behind. */
+test("the top bar returns to the map's tab rather than opening another", async ({
+  page,
+}) => {
+  await openApp(page);
+  await createNote(page, "Session 1");
+
+  await page.getByTestId("open-mind-map").click();
+  await expect(tabs(page)).toHaveCount(2);
+
+  await tabs(page).first().click();
+  await expect(page.getByLabel("Note title")).toHaveValue("Session 1");
+
+  await page.getByTestId("open-mind-map").click();
+  await expect(page.getByText("The map is empty.")).toBeVisible();
+  await expect(tabs(page)).toHaveCount(2);
+});
+
+test("the top bar marks itself while the map is the view", async ({ page }) => {
+  await openApp(page);
+  const button = page.getByTestId("open-mind-map");
+  await expect(button).not.toHaveAttribute("aria-current", "page");
+
+  await button.click();
+  await expect(page.getByText("The map is empty.")).toBeVisible();
+  await expect(button).toHaveAttribute("aria-current", "page");
+});
+
+/*
+ * A map reached the old way is still the map, so the button has to find it
+ * rather than open a second one beside it.
+ */
+test("the top bar finds a map opened from the sidebar", async ({ page }) => {
+  await openApp(page);
+
+  await page
+    .getByRole("navigation", { name: "Campaign navigation" })
+    .getByRole("button", { name: "Mind map" })
+    .click();
+  await expect(page.getByText("The map is empty.")).toBeVisible();
+  await expect(tabs(page)).toHaveCount(1);
+
+  await page.getByTestId("open-mind-map").click();
+  await expect(tabs(page)).toHaveCount(1);
+  await expect(page.getByText("The map is empty.")).toBeVisible();
+});
+
+/* Focus mode is the document and nothing else; the palette still reaches it. */
+test("the top-bar button is gone in focus mode", async ({ page }) => {
+  await openApp(page);
+  await expect(page.getByTestId("open-mind-map")).toBeVisible();
+
+  await page.getByRole("menuitem", { name: "View" }).click();
+  await page.getByRole("menuitem", { name: "Focus mode" }).click();
+
+  await expect(page.getByTestId("open-mind-map")).toBeHidden();
+});
