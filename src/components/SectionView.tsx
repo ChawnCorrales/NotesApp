@@ -143,7 +143,7 @@ export function SectionView({ entityTypeId }: { entityTypeId: string }) {
                       openInNewTab({ kind: "entity", entityId: entity.id });
                     }
                   }}
-                  className="flex w-full flex-col items-start p-3 pr-8 text-left"
+                  className="flex w-full flex-col items-start p-3 pr-14 text-left"
                 >
                   <span className="truncate text-sm text-ink">{entity.name}</span>
                   <span className="mt-0.5 text-xs text-ink-faint">
@@ -154,25 +154,58 @@ export function SectionView({ entityTypeId }: { entityTypeId: string }) {
                 </button>
 
                 {/*
-                  The same move, reachable without a mouse.
-                  Dragging is the pleasant way to do this and the only way that
-                  is unavailable to a keyboard, a screen reader, or a touch
-                  screen — so the section list is also a control, sitting on the
-                  card rather than behind a visit to the entity's own page.
+                  Two controls, revealed on hover, for the things that would
+                  otherwise need a trip to the entity's own page.
+
+                  The section picker is a real <select> on purpose: dragging is
+                  the pleasant way to move an entity between sections and the
+                  only way that a keyboard, a screen reader or a touch screen
+                  cannot use.
+
+                  Its own text is transparent, with a glyph behind it. A 24px
+                  wide select still renders its selected option, so the card
+                  showed the section name clipped to "Charact…" — which reads as
+                  broken text rather than as a control, and was reported as
+                  exactly that.
                 */}
-                <select
-                  value={entity.entityTypeId}
-                  aria-label={`Move ${entity.name} to another section`}
-                  onChange={(e) => void updateEntity(entity.id, { entityTypeId: e.target.value })}
-                  className="absolute right-1 top-1 w-6 cursor-pointer appearance-none rounded bg-transparent text-center text-xs text-ink-faint opacity-0 transition-opacity hover:text-ink focus:opacity-100 group-hover:opacity-100"
-                  title="Move to another section"
-                >
-                  {entityTypes.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="absolute right-1 top-1 flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    data-testid="section-entity-map"
+                    aria-label={`Show ${entity.name} in the mind map`}
+                    title="Show in mind map"
+                    onClick={() =>
+                      navigate({ kind: "graph", focusEntityId: entity.id })
+                    }
+                    className="flex h-6 w-6 items-center justify-center rounded text-xs text-ink-faint opacity-0 transition-opacity hover:text-ink focus:opacity-100 group-hover:opacity-100"
+                  >
+                    ✦
+                  </button>
+
+                  <span className="relative flex h-6 w-6 items-center justify-center rounded opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none text-xs text-ink-faint"
+                    >
+                      ❦
+                    </span>
+                    <select
+                      value={entity.entityTypeId}
+                      aria-label={`Move ${entity.name} to another section`}
+                      title="Move to another section"
+                      onChange={(e) =>
+                        void updateEntity(entity.id, { entityTypeId: e.target.value })
+                      }
+                      className="absolute inset-0 cursor-pointer appearance-none rounded bg-transparent text-transparent"
+                    >
+                      {entityTypes.map((t) => (
+                        <option key={t.id} value={t.id} className="text-ink">
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </span>
+                </div>
               </li>
             );
           })}

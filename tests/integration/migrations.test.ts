@@ -346,3 +346,89 @@ describe("the hints table across a repeated upgrade", () => {
     expect(hints[0]).toMatchObject({ noun: "sanctum", entityTypeId: type.id, count: 1 });
   });
 });
+
+describe.each(LEGACY_VERSIONS)(
+  "version 10 arrives cleanly from version %i",
+  (from) => {
+    it("adds the saved node positions without disturbing anything", async () => {
+      const fixture = await migrateFrom(from);
+      const {
+        listGraphPositions,
+        saveGraphPosition,
+        clearGraphPositions,
+        restoreGraphPositions,
+      } = await import("@/lib/services");
+
+      // Nothing is stored for a campaign that predates the feature, which is
+      // what lets the layout keep placing every node.
+      expect(await listGraphPositions(fixture.campaignId)).toEqual([]);
+
+      const [entity] = await db.entities.toArray();
+      await saveGraphPosition({
+        campaignId: fixture.campaignId,
+        entityId: entity.id,
+        x: 412,
+        y: 96,
+      });
+
+      const placed = await listGraphPositions(fixture.campaignId);
+      expect(placed).toHaveLength(1);
+      expect(placed[0]).toMatchObject({ id: entity.id, x: 412, y: 96 });
+
+      // The notes the campaign arrived with are all still listed.
+      expect((await listLiveNotes(fixture.campaignId)).length).toBeGreaterThan(0);
+
+      const cleared = await clearGraphPositions(fixture.campaignId);
+      expect(cleared).toHaveLength(1);
+      expect(await listGraphPositions(fixture.campaignId)).toEqual([]);
+
+      await restoreGraphPositions(cleared);
+      expect(await listGraphPositions(fixture.campaignId)).toHaveLength(1);
+    });
+  },
+);
+
+describe("a saved arrangement across a reopen", () => {
+  it("is still there when the database is opened again", async () => {
+    const fixture = await migrateFrom(1);
+    const { listGraphPositions, saveGraphPosition } = await import(
+      "@/lib/services"
+    );
+
+    const [entity] = await db.entities.toArray();
+    await saveGraphPosition({
+      campaignId: fixture.campaignId,
+      entityId: entity.id,
+      x: 250,
+      y: 310,
+    });
+
+    db.close();
+    await db.open();
+
+    const placed = await listGraphPositions(fixture.campaignId);
+    expect(placed).toHaveLength(1);
+    expect(placed[0]).toMatchObject({ id: entity.id, x: 250, y: 310 });
+  });
+
+  it("holds one position per entity, however often it is moved", async () => {
+    const fixture = await migrateFrom(1);
+    const { listGraphPositions, saveGraphPosition } = await import(
+      "@/lib/services"
+    );
+
+    const [entity] = await db.entities.toArray();
+    for (const [x, y] of [[10, 10], [20, 20], [30, 30]]) {
+      await saveGraphPosition({
+        campaignId: fixture.campaignId,
+        entityId: entity.id,
+        x,
+        y,
+      });
+    }
+
+    const placed = await listGraphPositions(fixture.campaignId);
+    expect(placed).toHaveLength(1);
+    expect(placed[0]).toMatchObject({ x: 30, y: 30 });
+  });
+});

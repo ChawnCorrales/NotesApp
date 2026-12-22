@@ -194,6 +194,18 @@ export function EntityPage({ entityId }: { entityId: string }) {
 
           <AddToCollection memberType="entity" memberId={entityId} />
 
+          {/* The map already knows how to show one entity's neighbourhood; this
+              is the way in from the entity itself, which is where the question
+              "who is this connected to?" actually gets asked. */}
+          <button
+            type="button"
+            data-testid="show-in-mind-map"
+            onClick={() => navigate({ kind: "graph", focusEntityId: entityId })}
+            className="rounded border border-hair px-2 py-0.5 text-xs text-ink-muted transition-colors hover:border-strong hover:text-ink"
+          >
+            Show in mind map
+          </button>
+
           {/* PRD §10: let the user opt a noisy entity out of recognition
               without deleting it and losing its relationships. */}
           <label className="ml-auto flex items-center gap-2 text-xs text-ink-muted">

@@ -1,0 +1,11 @@
+# Line endings are LF everywhere, for everyone.
+#
+# This lives in the repo rather than in each developer's git config so that it
+# cannot drift between machines: without it, normalisation depends on whatever
+# core.autocrlf each clone happens to have, and one contributor with a different
+# setting commits CRLF into the index. The diff then shows every line of a file
+# as changed when a single word moved.
+#
+# Nothing here needs CRLF: there are no .bat or .ps1 scripts and no binary files.
+
+* text=auto eol=lf

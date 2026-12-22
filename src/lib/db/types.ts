@@ -273,6 +273,22 @@ export interface Relationship {
   createdAt: number;
 }
 
+/**
+ * Where the GM has put one entity on the mind map.
+ *
+ * Only entities that have actually been dragged get a row. Everything else is
+ * placed by the layout, so improving the layout still improves the map, and a
+ * campaign nobody has rearranged stores nothing at all.
+ */
+export interface GraphNodePosition {
+  /** The entity this is the position of; one position per entity. */
+  id: ID;
+  campaignId: ID;
+  x: number;
+  y: number;
+  updatedAt: number;
+}
+
 export interface Task {
   id: ID;
   campaignId: ID;
