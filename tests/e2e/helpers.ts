@@ -11,7 +11,34 @@ import { expect, type Locator, type Page } from "@playwright/test";
 /** Debounced save (600ms) plus the reindex pass (400ms), with headroom. */
 export const SETTLE_MS = 1_600;
 
-export async function openApp(page: Page): Promise<void> {
+/**
+ * StorageGuard's dismissal key, duplicated on purpose.
+ *
+ * Importing it would pull a React module — and Dexie with it — into the
+ * Playwright process for the sake of one string. The duplication is safe
+ * because storage-warning.spec.ts drives the real banner and would fail if
+ * the app stopped honouring this key.
+ */
+export const STORAGE_WARNING_DISMISSED = "notesapp.storage-warning-dismissed";
+
+export async function openApp(
+  page: Page,
+  options: { showStorageWarning?: boolean } = {},
+): Promise<void> {
+  if (!options.showStorageWarning) {
+    // Pre-dismiss the storage banner.
+    //
+    // Whether it appears depends on what the browser decides about
+    // persist(), which differs between a developer's Chrome and a headless
+    // CI runner and has nothing to do with the feature any given spec is
+    // testing. Left uncontrolled it shifts the layout of almost every test —
+    // a persistent bar above the menu bar — and that is a flake generator
+    // rather than a realistic user simulation. storage-warning.spec.ts opts
+    // back in and drives it deliberately.
+    await page.addInitScript((key) => {
+      window.localStorage.setItem(key, "1");
+    }, STORAGE_WARNING_DISMISSED);
+  }
   await page.goto("/");
   await expect(page.getByRole("navigation", { name: "Campaign navigation" })).toBeVisible();
 }
