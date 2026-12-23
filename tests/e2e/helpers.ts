@@ -87,6 +87,21 @@ export async function typeInEditor(page: Page, text: string): Promise<void> {
  * selection, so everything downstream is exercised for real.
  */
 export async function selectWordInEditor(page: Page, word: string): Promise<void> {
+  // Wait for the word to actually be in the document before reaching for it.
+  //
+  // Reopening a note remounts the editor — NoteEditor is keyed by note id —
+  // and the document then loads from Dexie asynchronously. The evaluate below
+  // is a single shot with no retry, so on a slow enough machine it runs
+  // before any of that has happened and returns false, which surfaces as
+  // "could not find <word> in the editor".
+  //
+  // Measured rather than assumed: under 20x CPU throttling, reading
+  // .ProseMirror immediately after reopening a note found no element at all
+  // on the first attempt and was hydrated on the seven after it. That is why
+  // this bites once on a CI runner and never here. toContainText waits for
+  // the element to exist as well as for its text, so it covers both.
+  await expect(page.locator(".ProseMirror")).toContainText(word);
+
   const selected = await page.evaluate((target) => {
     const editor = document.querySelector<HTMLElement>(".ProseMirror");
     if (!editor) return false;

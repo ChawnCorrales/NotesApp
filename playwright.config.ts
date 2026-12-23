@@ -20,7 +20,13 @@ export default defineConfig({
   // contention: renders get slow enough that debounced recognition starts
   // racing the assertions. Two is a good trade on a developer machine.
   workers: process.env.CI ? 1 : 2,
-  reporter: process.env.CI ? "github" : "list",
+  // "github" annotates the run inline but writes nothing to disk, so on its
+  // own it leaves a failure with no artifact to open afterwards. The html
+  // reporter is what collects the traces captured below into a folder worth
+  // uploading.
+  reporter: process.env.CI
+    ? [["github"], ["html", { open: "never" }]]
+    : [["list"]],
 
   use: {
     baseURL: BASE_URL,

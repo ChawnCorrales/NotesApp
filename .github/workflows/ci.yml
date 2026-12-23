@@ -113,10 +113,17 @@ jobs:
       - name: Run Playwright
         run: npx playwright test
 
-      - name: Upload the report when something fails
-        if: failure()
+      # always(), not failure(). A test that fails and then passes on retry
+      # leaves the job green, so a failure() condition throws away the trace
+      # for the one kind of problem that is hardest to reproduce locally.
+      # test-results/ carries the traces themselves; the report links them.
+      - name: Keep the Playwright report and traces
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
-          path: playwright-report/
+          path: |
+            playwright-report/
+            test-results/
           retention-days: 7
+          if-no-files-found: ignore
