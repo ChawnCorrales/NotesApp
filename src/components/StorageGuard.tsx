@@ -116,8 +116,14 @@ export function StorageGuard() {
   if (!atRisk || dismissed || !hasNotes) return null;
 
   return (
-    <div
-      role="status"
+    // Deliberately not role="status". In this app that role is the
+    // transient-notice channel — folder notices, the undo toast, the graph
+    // toasts — and both the e2e suite and a screen reader read it that way. A
+    // bar that persists until dismissed is chrome, so it announces itself as a
+    // labelled region instead of competing with messages about what just
+    // happened.
+    <section
+      aria-label="Storage warning"
       data-testid="storage-warning"
       className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-candle/40 bg-candle/10 px-3 py-2 text-xs text-ink"
     >
@@ -151,6 +157,6 @@ export function StorageGuard() {
           Dismiss
         </button>
       </span>
-    </div>
+    </section>
   );
 }

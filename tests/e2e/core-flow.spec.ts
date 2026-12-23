@@ -49,7 +49,7 @@ test("flag a name once, and later mentions link themselves", async ({ page }) =>
   await expect(backlink(page, "Session 1")).toBeVisible();
 
   // 9. Back returns to the note we came from.
-  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByLabel("Note title")).toHaveValue("Session 2");
 
   // 10. Delete the word. It sits at the end of the note, so backspacing over it

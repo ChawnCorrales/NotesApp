@@ -39,7 +39,10 @@ function PaneFallback(
 ) {
   return (
     <div
-      role="status"
+      // role="alert" rather than "status": something has just failed, and
+      // "status" is this app's transient-notice channel, which the e2e suite
+      // reads with getByRole("status").
+      role="alert"
       data-testid="pane-error"
       className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center"
     >
