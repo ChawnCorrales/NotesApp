@@ -32,11 +32,35 @@ import { Toolbar } from "./Toolbar";
 
 export function AppShell() {
   const { campaign, ready } = useCampaign();
-  const { current, canGoBack, canGoForward, back, forward, navigate } =
-    useNavigation();
+  const {
+    current,
+    canGoBack,
+    canGoForward,
+    back,
+    forward,
+    navigate,
+    tabs,
+    openInNewTab,
+    selectTab,
+  } = useNavigation();
 
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
+
+  /**
+   * Goes to the mind map without losing what is already open.
+   *
+   * The map is the one view the GM comes back to between everything else, and
+   * reaching it meant the sidebar, a menu or the palette — all of which hand
+   * the current tab over to it, so whatever was being read has to be found
+   * again afterwards. This takes them to the map's own tab, and opens one if
+   * there is none, so the two sit side by side instead of taking turns.
+   */
+  const openMindMap = useCallback(() => {
+    const open = tabs.find((tab) => tab.view.kind === "graph");
+    if (open) selectTab(open.id);
+    else openInNewTab({ kind: "graph" });
+  }, [tabs, selectTab, openInNewTab]);
 
   const handleQuickNote = useCallback(async () => {
     if (!campaign) return;
@@ -95,6 +119,27 @@ export function AppShell() {
             >
               →
             </button>
+
+            {/* Hidden in focus mode along with the rest of the chrome: that
+                mode is the document and nothing else, and the palette still
+                reaches the map in a keystroke. */}
+            {showChrome && (
+              <button
+                type="button"
+                onClick={openMindMap}
+                data-testid="open-mind-map"
+                title="Mind map"
+                aria-current={current.kind === "graph" ? "page" : undefined}
+                className={`ml-1 flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors ${
+                  current.kind === "graph"
+                    ? "bg-raised text-candle"
+                    : "text-ink-muted hover:bg-raised hover:text-ink"
+                }`}
+              >
+                <span aria-hidden="true">✦</span>
+                Mind map
+              </button>
+            )}
 
             {focusMode && (
               <button
