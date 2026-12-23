@@ -44,3 +44,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 verification/
+
+# Personal, per-machine Claude Code settings (plugin choices, overrides)
+.claude/settings.local.json
