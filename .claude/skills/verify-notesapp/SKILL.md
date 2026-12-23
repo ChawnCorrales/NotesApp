@@ -53,11 +53,14 @@ One read-only check that answers "is this instance worth driving?":
 curl -s -o /dev/null -w "%{http_code}" http://localhost:3000   # expect 200
 ```
 
-Then, in the page, confirm it is this build and not a stale one:
+Then confirm the shell actually rendered, by whichever driver you are using:
 
-```
-read_page → the shell renders, and getByTestId("recent-notes") exists
-```
+- **Playwright:** `await expect(page.getByTestId("recent-notes")).toBeVisible()`.
+- **Browser pane:** `read_page {filter: "interactive"}` and look for the
+  menubar (File/Edit/View/Insert), the sidebar sections, and the **Mind map**
+  button. Do **not** search for a `data-testid` here — `find` and
+  `read_page` walk the accessibility tree, so a testid matches nothing. This
+  skill said otherwise until a run proved it wrong.
 
 If the port answers but the shell is missing, the compile failed. Read the dev
 server's output (`preview_logs`) before touching anything else — a Next
