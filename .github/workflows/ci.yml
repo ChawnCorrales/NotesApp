@@ -1,0 +1,122 @@
+# Runs the checks that were previously only ever run by hand.
+#
+# The point is not that the suites are new — there are 69 guard tests, 625
+# unit tests and 139 Playwright tests, and they were all passing before this
+# file existed. The point is that nothing ran them unless somebody remembered
+# to, which makes "the tests pass" a claim rather than a fact. A green check
+# on a branch is the cheapest way to stop that being a matter of trust.
+#
+# Two jobs rather than one, in parallel: the fast checks come back in about a
+# minute, so a type error or a lint failure does not sit behind five minutes of
+# browser tests before you hear about it.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A second push to the same branch makes the first run pointless; cancelling it
+# keeps queue time down. main is excluded, so pushes there each get a run of
+# their own and the history of what passed stays complete.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  checks:
+    name: Types, lint, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Matches the version this project is actually developed on. The
+          # comment in vitest.config.mts still mentions Node 20.18 and the
+          # reason that file has to be .mts; the reason holds, the version in
+          # it is stale.
+          node-version: 24
+          cache: npm
+
+      # ci rather than install: the lockfile decides, so a run cannot pass on a
+      # dependency version that nobody has on their machine.
+      - run: npm ci
+
+      # Next generates the route, page and layout types into .next/types, and
+      # src/app/layout.tsx uses one of them (LayoutProps). On a clean checkout
+      # they do not exist yet, so a type-check that runs before this fails on a
+      # name that resolves perfectly well on a machine with a stale .next lying
+      # around. typegen writes them without the cost of a full build.
+      - name: Generate Next route types
+        run: npm run typegen
+
+      - name: Type-check the app
+        run: npx tsc --noEmit
+
+      - name: Type-check the tests
+        run: npm run test:types
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit, integration, dom and component tests
+        run: npm test
+
+      # The real gate on whether this can ever be deployed. tsc checks types;
+      # only a build catches what Next itself refuses to compile.
+      - name: Build
+        run: npm run build
+
+  e2e:
+    name: End-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      # Keyed on the resolved Playwright version, so the browser download is
+      # skipped until the dependency itself changes.
+      - name: Resolve Playwright version
+        id: pw
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        id: pw-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
+      # Only chromium: playwright.config.ts defines exactly one project.
+      - name: Install Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      # Even on a cache hit the system libraries Chromium links against are not
+      # in the cache, so they still have to be installed.
+      - name: Install Chromium system dependencies
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      # playwright.config.ts starts `npm run dev` itself through webServer, so
+      # there is no server to launch here.
+      - name: Run Playwright
+        run: npx playwright test
+
+      - name: Upload the report when something fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

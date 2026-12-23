@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/destructive-guard.mjs\"; if [ -f \"$f\" ]; then exec node \"$f\"; else printf '%s' '{\"systemMessage\":\"destructive-guard.mjs was not found, so this command was not checked for destructive git or delete operations.\"}'; fi",
+            "shell": "bash",
+            "timeout": 10,
+            "statusMessage": "Checking for destructive commands"
+          }
+        ]
+      }
+    ]
+  }
+}
