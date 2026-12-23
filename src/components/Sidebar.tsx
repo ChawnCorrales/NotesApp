@@ -16,12 +16,21 @@ import {
   listCollectionSummaries,
   addToCollection,
   listRecentNotes,
+  reorderEntityTypes,
   updateEntity,
   type CollectionSummary,
 } from "@/lib/services";
 import type { Note } from "@/lib/db/types";
-import { carriedType, carries, DRAG_ENTITY, DRAG_NOTE } from "@/lib/dnd";
+import {
+  carriedType,
+  carries,
+  DRAG_ENTITY,
+  DRAG_NOTE,
+  DRAG_SECTION,
+} from "@/lib/dnd";
 import { accentVar } from "@/lib/theme/palette";
+import { useReorderAnimation } from "./reorder-animation";
+import { useSortPreview } from "./sort-preview";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 import { ImportMarkdown } from "./ImportMarkdown";
@@ -37,6 +46,54 @@ export function Sidebar() {
   const [query, setQuery] = useState("");
   /** Section currently under a dragged entity, for the drop highlight. */
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  /*
+   * The visible sections, and every section, both in stored order.
+   *
+   * Hidden ones are not on screen but are still in the order, and still have
+   * to come back out of it with their places intact.
+   */
+  const listed = useMemo(
+    () => entityTypes.filter((type) => !type.hidden),
+    [entityTypes],
+  );
+  const listedIds = useMemo(() => listed.map((type) => type.id), [listed]);
+  const allIds = useMemo(() => entityTypes.map((type) => type.id), [entityTypes]);
+
+  /*
+   * Reordering by drag and by keyboard, through one order.
+   *
+   * `sorting.order` is provisional while a section is in hand: the rows part
+   * as the pointer crosses them, so the list the GM is looking at mid-drag is
+   * the list that will be stored. Dropping on a row means taking that row's
+   * place, which is the rule the Canon grid follows too — the two have to
+   * agree, because they are the same list and the GM will use whichever is in
+   * front of them.
+   *
+   * The whole order is written rather than the one row that moved, so what is
+   * stored cannot drift from what is on screen.
+   */
+  const sorting = useSortPreview({
+    dragType: DRAG_SECTION,
+    shown: listedIds,
+    full: allIds,
+    commit: reorderEntityTypes,
+  });
+
+  const sections = useMemo(() => {
+    const byId = new Map(listed.map((type) => [type.id, type]));
+    return sorting.order
+      .map((id) => byId.get(id))
+      .filter((type): type is (typeof listed)[number] => Boolean(type));
+  }, [listed, sorting.order]);
+
+  /*
+   * The sections slide to their new places rather than jumping — including
+   * while one is being dragged, which is what turns the drag itself into the
+   * answer to "where is this going to end up".
+   */
+  const placeSection = useReorderAnimation(sorting.order.join());
+
   /** Collection currently under a drag. Separate, so only one lights up. */
   const [collectionTarget, setCollectionTarget] = useState<string | null>(null);
 
@@ -159,18 +216,22 @@ export function Sidebar() {
           >
             ❦ All sections
           </Item>
-          {entityTypes
-            .filter((type) => !type.hidden)
-            .map((type) => {
+          {/* The list takes a section drag, not the rows — see
+              `useSortPreview` on why a row that moves cannot answer one. */}
+          <div {...sorting.containerProps} className="relative">
+            {sorting.shield}
+            {sections.map((type) => {
               const members = entitiesByType.get(type.id) ?? [];
               const active =
                 current.kind === "section" && current.entityTypeId === type.id;
 
               const isDropTarget = dropTarget === type.id;
+              const isMoving = sorting.moving === type.id;
 
               return (
                 <button
                   key={type.id}
+                  ref={placeSection(type.id)}
                   type="button"
                   data-testid="sidebar-section"
                   data-section-name={type.name}
@@ -182,10 +243,39 @@ export function Sidebar() {
                     }
                   }}
                   /*
-                    Only entities. A note dragged from the folder tree carries a
-                    different type, so it is not a valid drop here and the
-                    browser says so rather than this handler having to.
+                    Reordering from the keyboard, which dragging cannot be made
+                    to do — §48 puts accessibility ahead of polish, and this
+                    list had no keyboard path to its own order at all. Alt is
+                    what keeps it from fighting the arrow keys, which belong to
+                    moving *through* the list rather than rearranging it;
+                    Alt+Left and Alt+Right are the browser's own history
+                    shortcuts, so a vertical list takes up and down.
                   */
+                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                  title={`${type.name} — Alt+↑ or Alt+↓ to move`}
+                  onKeyDown={(e) => {
+                    if (!e.altKey) return;
+                    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                    e.preventDefault();
+                    sorting.nudge(type.id, e.key === "ArrowUp" ? -1 : 1);
+                  }}
+                  /*
+                    A section can be picked up and dropped elsewhere in the list
+                    to put it there. Reordering was buttons-only in the Canon
+                    grid and nothing at all here, which made the sidebar — the
+                    list the GM actually looks at — the one place its order
+                    could not be changed.
+
+                    Two kinds of drag land on these rows and mean opposite
+                    things: a section lands *as* a row, an entity lands *in* one.
+                    Only the second is answered here — a section drag belongs to
+                    the list as a whole, because the rows move while one is in
+                    hand, and `useSortPreview` explains why that stops a row from
+                    being able to answer for itself. A note from the folder tree
+                    is neither, so it is simply not a valid drop and the browser
+                    says so rather than this handler having to.
+                  */
+                  {...sorting.rowProps(type.id)}
                   onDragOver={(e) => {
                     if (!carries(e, DRAG_ENTITY)) return;
                     e.preventDefault();
@@ -200,7 +290,21 @@ export function Sidebar() {
                     const entityId = e.dataTransfer.getData(DRAG_ENTITY);
                     if (entityId) void updateEntity(entityId, { entityTypeId: type.id });
                   }}
+                  /*
+                    An entity landing *in* a section fills the row, the way a
+                    folder lights up to receive a note. A section landing *as*
+                    this row needs no mark of its own: the rows have already
+                    parted to leave the gap it would drop into, which says the
+                    same thing without competing with the entity highlight for
+                    the same strip of colour. The row being carried fades, so
+                    it is clear what is in hand.
+
+                    Out of hit-testing while a section is in hand, so that a row
+                    sliding under the pointer cannot steal the drop from the list.
+                  */
                   className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm transition-colors ${
+                    isMoving ? "opacity-40" : ""
+                  } ${
                     isDropTarget
                       ? "bg-candle/20 text-candle ring-1 ring-candle/60"
                       : active
@@ -219,6 +323,7 @@ export function Sidebar() {
                 </button>
               );
             })}
+          </div>
         </Section>
 
         <div className="mt-3">

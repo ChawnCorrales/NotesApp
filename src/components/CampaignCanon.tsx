@@ -19,7 +19,10 @@ import {
   updateEntityType,
 } from "@/lib/services";
 import type { EntityType } from "@/lib/db/types";
+import { DRAG_SECTION } from "@/lib/dnd";
 import { THEME_KEYS } from "@/lib/theme/palette";
+import { useReorderAnimation } from "./reorder-animation";
+import { useSortPreview } from "./sort-preview";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 
@@ -34,7 +37,6 @@ export function CampaignCanon({ onQuickNote }: { onQuickNote: () => void }) {
 
   const [editing, setEditing] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
-  const [dragging, setDragging] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const counts = useMemo(() => {
@@ -52,43 +54,39 @@ export function CampaignCanon({ onQuickNote }: { onQuickNote: () => void }) {
 
   const hiddenCount = entityTypes.filter((t) => t.hidden).length;
 
-  /**
-   * Moves a section, by drag or by keyboard.
+  /*
+   * Reordering by drag, by arrow button and by keyboard, all through one
+   * order. `sorting.order` is provisional while a card is in hand — the grid
+   * parts as the pointer crosses it — and the stored order the rest of the
+   * time, so what the GM is looking at mid-drag is what will be written.
    *
-   * Reordering is offered through buttons as well as dragging, because
-   * drag-and-drop alone is unusable with a keyboard and §48 puts accessibility
-   * ahead of polish.
+   * The arrow buttons move a card within the cards that are *shown*, which is
+   * what the GM is counting. Walking the stored order instead meant a press
+   * could swap a card with a hidden neighbour and look like it did nothing.
    */
-  const move = useCallback(
-    async (typeId: string, direction: -1 | 1) => {
-      const ordered = [...entityTypes].sort((a, b) => a.sortOrder - b.sortOrder);
-      const from = ordered.findIndex((t) => t.id === typeId);
-      const to = from + direction;
-      if (from === -1 || to < 0 || to >= ordered.length) return;
+  const shownIds = useMemo(() => visible.map((type) => type.id), [visible]);
+  const allIds = useMemo(() => entityTypes.map((type) => type.id), [entityTypes]);
 
-      const [moved] = ordered.splice(from, 1);
-      ordered.splice(to, 0, moved);
-      await reorderEntityTypes(ordered.map((t) => t.id));
-    },
-    [entityTypes],
-  );
+  const sorting = useSortPreview({
+    dragType: DRAG_SECTION,
+    shown: shownIds,
+    full: allIds,
+    commit: reorderEntityTypes,
+  });
 
-  const handleDrop = useCallback(
-    async (targetId: string) => {
-      if (!dragging || dragging === targetId) return;
+  /*
+   * The cards slide to their new places rather than jumping, whether the order
+   * changed for real or only provisionally — the animation cannot tell, and
+   * does not need to.
+   */
+  const placeCard = useReorderAnimation(sorting.order.join());
 
-      const ordered = [...entityTypes].sort((a, b) => a.sortOrder - b.sortOrder);
-      const from = ordered.findIndex((t) => t.id === dragging);
-      const to = ordered.findIndex((t) => t.id === targetId);
-      if (from === -1 || to === -1) return;
-
-      const [moved] = ordered.splice(from, 1);
-      ordered.splice(to, 0, moved);
-      await reorderEntityTypes(ordered.map((t) => t.id));
-      setDragging(null);
-    },
-    [dragging, entityTypes],
-  );
+  const cards = useMemo(() => {
+    const byId = new Map(visible.map((type) => [type.id, type]));
+    return sorting.order
+      .map((id) => byId.get(id))
+      .filter((type): type is EntityType => Boolean(type));
+  }, [visible, sorting.order]);
 
   const addSection = useCallback(async () => {
     if (!campaign) return;
@@ -163,30 +161,41 @@ export function CampaignCanon({ onQuickNote }: { onQuickNote: () => void }) {
         </p>
       )}
 
-      <ul className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-4">
-        {visible.map((type, index) => (
-          <li key={type.id}>
-            <SectionCard
-              type={type}
-              count={counts.get(type.id) ?? 0}
-              isFirst={index === 0}
-              isLast={index === visible.length - 1}
-              editing={editing === type.id}
-              onEdit={() => setEditing(type.id)}
-              onDoneEditing={() => setEditing(null)}
-              onOpen={() => navigate({ kind: "section", entityTypeId: type.id })}
-              onOpenInNewTab={() =>
-                openInNewTab({ kind: "section", entityTypeId: type.id })
-              }
-              onMove={(direction) => void move(type.id, direction)}
-              onRemove={() => void remove(type)}
-              onDragStart={() => setDragging(type.id)}
-              onDropOn={() => void handleDrop(type.id)}
-              isDragging={dragging === type.id}
-            />
-          </li>
-        ))}
-      </ul>
+      {/* The grid itself takes the drag, not the cards — see `useSortPreview`
+          on why a card cannot answer a drag that moves it. */}
+      <div {...sorting.containerProps} className="relative">
+        {sorting.shield}
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-4">
+          {cards.map((type, index) => (
+            <li
+              key={type.id}
+              ref={placeCard(type.id)}
+              {...sorting.rowProps(type.id)}
+              /* A card being edited is not draggable, or selecting text in
+                 its name field would start carrying the section instead. It
+                 keeps the rest, so it still counts as one of the slots. */
+              draggable={editing !== type.id}
+            >
+              <SectionCard
+                type={type}
+                count={counts.get(type.id) ?? 0}
+                isFirst={index === 0}
+                isLast={index === cards.length - 1}
+                editing={editing === type.id}
+                onEdit={() => setEditing(type.id)}
+                onDoneEditing={() => setEditing(null)}
+                onOpen={() => navigate({ kind: "section", entityTypeId: type.id })}
+                onOpenInNewTab={() =>
+                  openInNewTab({ kind: "section", entityTypeId: type.id })
+                }
+                onMove={(direction) => sorting.nudge(type.id, direction)}
+                onRemove={() => void remove(type)}
+                isDragging={sorting.moving === type.id}
+              />
+            </li>
+          ))}
+        </ul>
+      </div>
 
       {visible.length === 0 && (
         <p className="text-sm text-ink-faint">
@@ -209,8 +218,6 @@ function SectionCard({
   onOpenInNewTab,
   onMove,
   onRemove,
-  onDragStart,
-  onDropOn,
   isDragging,
 }: {
   type: EntityType;
@@ -224,8 +231,6 @@ function SectionCard({
   onOpenInNewTab: () => void;
   onMove: (direction: -1 | 1) => void;
   onRemove: () => void;
-  onDragStart: () => void;
-  onDropOn: () => void;
   isDragging: boolean;
 }) {
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -324,13 +329,14 @@ function SectionCard({
 
   return (
     <div
-      draggable
-      onDragStart={onDragStart}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        onDropOn();
-      }}
+      /*
+        Dragging is the list's business, not the card's: the card is picked up
+        from its `<li>` and the grid answers for where it lands. What is being
+        dragged travels in the drag itself rather than in this page's state,
+        which is also what lets a section be reordered from the sidebar and
+        from this grid by the one mechanism, and lets a row dragged in from the
+        sidebar part this grid just the same.
+      */
       data-testid="canon-section"
       data-section-name={type.name}
       // No hover translate: a grid of cards that shift under the pointer is

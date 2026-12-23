@@ -19,6 +19,7 @@ import {
 } from "@/lib/services";
 import { carriedType, DRAG_ENTITY, DRAG_NOTE } from "@/lib/dnd";
 import { accentVar } from "@/lib/theme/palette";
+import { useReorderAnimation } from "./reorder-animation";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 
@@ -58,6 +59,14 @@ export function CollectionsView() {
     setDraft("");
     navigate({ kind: "collection", collectionId: collection.id });
   }
+
+  /*
+   * Collection tiles slide when the shelf changes — one created, renamed into
+   * a new place, or deleted from under the others.
+   */
+  const placeTile = useReorderAnimation(
+    collections.map((c) => c.collectionId).join(),
+  );
 
   return (
     <div className="h-full overflow-y-auto px-8 py-7">
@@ -106,7 +115,10 @@ export function CollectionsView() {
           {collections.map((collection) => {
             const accent = accentVar(collection.colorKey);
             return (
-              <li key={collection.collectionId}>
+              <li
+                key={collection.collectionId}
+                ref={placeTile(collection.collectionId)}
+              >
                 <button
                   type="button"
                   data-testid="collection-card"

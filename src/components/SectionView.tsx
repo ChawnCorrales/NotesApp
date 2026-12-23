@@ -16,6 +16,7 @@ import {
   type EntityMentionCount,
 } from "@/lib/services";
 import { DRAG_ENTITY } from "@/lib/dnd";
+import { useReorderAnimation } from "./reorder-animation";
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 import { CreateEntityDialog } from "./CreateEntityDialog";
@@ -54,6 +55,16 @@ export function SectionView({ entityTypeId }: { entityTypeId: string }) {
     () => new Map(counts.map((c) => [c.entityId, c.noteCount])),
     [counts],
   );
+
+  /*
+   * Cards slide into the gaps rather than snapping into them.
+   *
+   * Nobody reorders this grid by hand — it is alphabetical. It moves when the
+   * search narrows it, when an entity is renamed into a different place, and
+   * when one is added or filed elsewhere. Those are exactly the moments the GM
+   * is looking for a particular card, which is when having it jump is worst.
+   */
+  const placeCard = useReorderAnimation(members.map((e) => e.id).join());
 
   if (!type) {
     return (
@@ -107,6 +118,7 @@ export function SectionView({ entityTypeId }: { entityTypeId: string }) {
             return (
               <li
                 key={entity.id}
+                ref={placeCard(entity.id)}
                 className="group relative rounded-lg border border-hair bg-surface transition-colors hover:border-strong hover:shadow-lg"
                 style={{ boxShadow: `inset 3px 0 0 ${accent}` }}
               >
