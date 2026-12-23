@@ -11,7 +11,34 @@ import { expect, type Locator, type Page } from "@playwright/test";
 /** Debounced save (600ms) plus the reindex pass (400ms), with headroom. */
 export const SETTLE_MS = 1_600;
 
-export async function openApp(page: Page): Promise<void> {
+/**
+ * StorageGuard's dismissal key, duplicated on purpose.
+ *
+ * Importing it would pull a React module — and Dexie with it — into the
+ * Playwright process for the sake of one string. The duplication is safe
+ * because storage-warning.spec.ts drives the real banner and would fail if
+ * the app stopped honouring this key.
+ */
+export const STORAGE_WARNING_DISMISSED = "notesapp.storage-warning-dismissed";
+
+export async function openApp(
+  page: Page,
+  options: { showStorageWarning?: boolean } = {},
+): Promise<void> {
+  if (!options.showStorageWarning) {
+    // Pre-dismiss the storage banner.
+    //
+    // Whether it appears depends on what the browser decides about
+    // persist(), which differs between a developer's Chrome and a headless
+    // CI runner and has nothing to do with the feature any given spec is
+    // testing. Left uncontrolled it shifts the layout of almost every test —
+    // a persistent bar above the menu bar — and that is a flake generator
+    // rather than a realistic user simulation. storage-warning.spec.ts opts
+    // back in and drives it deliberately.
+    await page.addInitScript((key) => {
+      window.localStorage.setItem(key, "1");
+    }, STORAGE_WARNING_DISMISSED);
+  }
   await page.goto("/");
   await expect(page.getByRole("navigation", { name: "Campaign navigation" })).toBeVisible();
 }
@@ -60,6 +87,21 @@ export async function typeInEditor(page: Page, text: string): Promise<void> {
  * selection, so everything downstream is exercised for real.
  */
 export async function selectWordInEditor(page: Page, word: string): Promise<void> {
+  // Wait for the word to actually be in the document before reaching for it.
+  //
+  // Reopening a note remounts the editor — NoteEditor is keyed by note id —
+  // and the document then loads from Dexie asynchronously. The evaluate below
+  // is a single shot with no retry, so on a slow enough machine it runs
+  // before any of that has happened and returns false, which surfaces as
+  // "could not find <word> in the editor".
+  //
+  // Measured rather than assumed: under 20x CPU throttling, reading
+  // .ProseMirror immediately after reopening a note found no element at all
+  // on the first attempt and was hydrated on the seven after it. That is why
+  // this bites once on a CI runner and never here. toContainText waits for
+  // the element to exist as well as for its text, so it covers both.
+  await expect(page.locator(".ProseMirror")).toContainText(word);
+
   const selected = await page.evaluate((target) => {
     const editor = document.querySelector<HTMLElement>(".ProseMirror");
     if (!editor) return false;

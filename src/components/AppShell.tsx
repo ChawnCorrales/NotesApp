@@ -12,7 +12,7 @@ import { useCallback, useState } from "react";
 import { createNote } from "@/lib/services";
 import { triggerMarkdownImport } from "@/lib/import/import-trigger";
 import { useCampaign } from "./campaign-context";
-import { useNavigation } from "./navigation-context";
+import { useNavigation, type View } from "./navigation-context";
 import { CampaignCanon } from "./CampaignCanon";
 import { CollectionView } from "./CollectionView";
 import { CollectionsView } from "./CollectionsView";
@@ -29,6 +29,8 @@ import { TasksView } from "./TasksView";
 import { TrashView } from "./TrashView";
 import { VocabularyView } from "./VocabularyView";
 import { Toolbar } from "./Toolbar";
+import { PaneBoundary } from "./PaneBoundary";
+import { StorageGuard } from "./StorageGuard";
 
 export function AppShell() {
   const { campaign, ready } = useCampaign();
@@ -82,6 +84,8 @@ export function AppShell() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
+      {showChrome && <StorageGuard />}
+
       {showChrome && (
         <Toolbar
           sidebarVisible={sidebarVisible}
@@ -157,7 +161,14 @@ export function AppShell() {
           </header>
 
           <div className="min-h-0 flex-1">
-            <ActiveView view={current} onQuickNote={handleQuickNote} />
+            {/*
+              Keyed per view so a crash in one pane does not follow the GM to
+              the next one. Next clears a caught error on client navigation,
+              and this app never navigates — every tab switch is state.
+            */}
+            <PaneBoundary key={viewKey(current)} label={paneLabel(current)}>
+              <ActiveView view={current} onQuickNote={handleQuickNote} />
+            </PaneBoundary>
           </div>
         </main>
       </div>
@@ -166,6 +177,59 @@ export function AppShell() {
       <GlobalCreate />
     </div>
   );
+}
+
+/**
+ * Identity of a view, for resetting the pane error boundary.
+ *
+ * Mirrors the keys ActiveView already gives its children, with one deliberate
+ * exception: the graph is keyed on its kind alone. GraphView is unkeyed on
+ * purpose so that changing focus keeps the viewport, and a boundary key that
+ * moved with the focus would remount it and throw exactly that away.
+ */
+function viewKey(view: View): string {
+  switch (view.kind) {
+    case "note":
+      return `note:${view.noteId}`;
+    case "entity":
+      return `entity:${view.entityId}`;
+    case "section":
+      return `section:${view.entityTypeId}`;
+    case "collection":
+      return `collection:${view.collectionId}`;
+    case "search":
+      return `search:${view.query}`;
+    default:
+      return view.kind;
+  }
+}
+
+/** What to call the broken pane, so the message names a thing the GM opened. */
+function paneLabel(view: View): string {
+  switch (view.kind) {
+    case "note":
+      return "This note";
+    case "entity":
+      return "This entity";
+    case "section":
+      return "This section";
+    case "collection":
+      return "This collection";
+    case "collections":
+      return "Collections";
+    case "vocabulary":
+      return "The vocabulary";
+    case "graph":
+      return "The mind map";
+    case "tasks":
+      return "Tasks";
+    case "trash":
+      return "The trash";
+    case "search":
+      return "These results";
+    default:
+      return "The campaign canon";
+  }
 }
 
 function ActiveView({
