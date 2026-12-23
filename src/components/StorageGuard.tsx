@@ -13,10 +13,17 @@
  * warning nobody reads. It carries the export with it rather than pointing at
  * the File menu, since the whole problem is that someone at risk of losing a
  * campaign has no reason to go looking there.
+ *
+ * It also waits for there to be something to lose. An empty campaign is the
+ * first thing a new user sees, and warning them about losing data they have
+ * not written yet is both frightening and untrue. One note is the point at
+ * which the risk becomes real, and it is also the point at which the GM has
+ * seen enough of the app for the warning to mean anything.
  */
 
+import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useState } from "react";
-import { exportCampaign } from "@/lib/services";
+import { exportCampaign, listRecentNotes } from "@/lib/services";
 import { downloadZip } from "@/lib/export/download";
 import { safeFileName } from "@/lib/export/files";
 import { isAtRisk, requestPersistence } from "@/lib/storage/persistence";
@@ -43,6 +50,24 @@ function readDismissed(): boolean {
 
 export function StorageGuard() {
   const { campaign } = useCampaign();
+  const campaignId = campaign?.id;
+
+  /**
+   * Whether this campaign holds anything worth protecting.
+   *
+   * Asks for one row off the same index the sidebar's recent list uses, so
+   * this costs a single read rather than a count of the campaign. It reads
+   * live notes only: a campaign whose one note is in the trash still has
+   * nothing to lose.
+   */
+  const hasNotes = useLiveQuery(
+    () =>
+      campaignId
+        ? listRecentNotes(campaignId, 1).then((notes) => notes.length > 0)
+        : Promise.resolve(false),
+    [campaignId],
+    false,
+  );
   const [atRisk, setAtRisk] = useState(false);
   // Read straight into state rather than in an effect. StorageGuard renders
   // inside AppShell, which page.tsx only mounts once it is on the client, so
@@ -88,7 +113,7 @@ export function StorageGuard() {
     }
   }, [campaign]);
 
-  if (!atRisk || dismissed) return null;
+  if (!atRisk || dismissed || !hasNotes) return null;
 
   return (
     <div

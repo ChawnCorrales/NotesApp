@@ -4,9 +4,10 @@
  *
  * The bug being fixed is the word "silently": a best-effort IndexedDB can be
  * evicted under disk pressure and the GM finds out by opening an empty app.
- * So these check the two halves that matter — that a refusal is surfaced, and
- * that a grant stays out of the way. A warning shown to everyone is a warning
- * nobody reads, which would leave the real case just as invisible.
+ * So these check the halves that matter — that a refusal is surfaced, that a
+ * grant stays out of the way, and that the warning waits until there is
+ * something to lose. A warning shown to everyone is a warning nobody reads,
+ * which would leave the real case just as invisible.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,19 +15,27 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CampaignProvider } from "@/components/campaign-context";
 import { StorageGuard } from "@/components/StorageGuard";
-import { resetDatabase } from "../helpers/campaign";
+import {
+  createNoteWithText,
+  createTestCampaign,
+  resetDatabase,
+  type TestCampaign,
+} from "../helpers/campaign";
+
+let fixture: TestCampaign;
 
 /**
  * Replaces only navigator.storage, rather than the whole navigator: userEvent
  * reads other things off it, and swapping it wholesale breaks the clicks.
+ *
+ * Returns a promise that resolves once the component has actually asked, so a
+ * test expecting silence can wait for the answer rather than an arbitrary tick.
  */
 function answerPersistWith(result: boolean | "absent"): Promise<void> {
   if (result === "absent") {
     Reflect.deleteProperty(navigator, "storage");
     return Promise.resolve();
   }
-  // Resolves once the component has actually asked, so a test that expects
-  // silence can wait for the answer rather than for an arbitrary tick.
   let asked: () => void;
   const answered = new Promise<void>((resolve) => {
     asked = resolve;
@@ -44,8 +53,14 @@ function answerPersistWith(result: boolean | "absent"): Promise<void> {
   return answered;
 }
 
+/** Gives the campaign something worth protecting. */
+async function writeSomething() {
+  await createNoteWithText(fixture.campaign.id, "Session 1", "The gate opened.");
+}
+
 beforeEach(async () => {
   await resetDatabase();
+  fixture = await createTestCampaign();
   window.localStorage.clear();
 });
 
@@ -63,6 +78,7 @@ function renderGuard() {
 
 describe("the storage warning", () => {
   it("appears when the browser refuses to persist the campaign", async () => {
+    await writeSomething();
     answerPersistWith(false);
     renderGuard();
 
@@ -74,13 +90,36 @@ describe("the storage warning", () => {
     // The export already existed; it lived in a File menu that someone about
     // to lose a campaign has no reason to open. Reaching it has to be part of
     // being told about the risk.
+    await writeSomething();
     answerPersistWith(false);
     renderGuard();
 
     expect(await screen.findByTestId("storage-backup")).toBeTruthy();
   });
 
+  it("warns when there is no Storage API to ask at all", async () => {
+    await writeSomething();
+    answerPersistWith("absent");
+    renderGuard();
+
+    expect(await screen.findByTestId("storage-warning")).toBeTruthy();
+  });
+
+  it("stays quiet until the GM has written something to lose", async () => {
+    // An empty campaign is the first thing a new user sees. Warning them about
+    // losing work they have not done yet is frightening and untrue, and it is
+    // the one moment the app most needs to look welcoming.
+    const answered = answerPersistWith(false);
+    renderGuard();
+
+    await act(async () => {
+      await answered;
+    });
+    expect(screen.queryByTestId("storage-warning")).toBeNull();
+  });
+
   it("stays out of the way once the browser has promised to keep the data", async () => {
+    await writeSomething();
     const answered = answerPersistWith(true);
     renderGuard();
 
@@ -92,14 +131,8 @@ describe("the storage warning", () => {
     expect(screen.queryByTestId("storage-warning")).toBeNull();
   });
 
-  it("warns when there is no Storage API to ask at all", async () => {
-    answerPersistWith("absent");
-    renderGuard();
-
-    expect(await screen.findByTestId("storage-warning")).toBeTruthy();
-  });
-
   it("does not come back after it has been dismissed", async () => {
+    await writeSomething();
     answerPersistWith(false);
     const first = renderGuard();
 
