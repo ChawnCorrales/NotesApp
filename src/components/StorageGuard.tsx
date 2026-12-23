@@ -1,0 +1,131 @@
+"use client";
+
+/**
+ * Tells the GM when the browser has not guaranteed their campaign's storage.
+ *
+ * Asking for persistence is the useful half of this; saying so when the answer
+ * was no is the half that stops the failure being silent. A campaign that
+ * exists only in a best-effort IndexedDB can be evicted when the disk fills,
+ * and the GM would learn about it by opening the app to an empty archive.
+ *
+ * So the banner appears only when the browser actually refused — a granted
+ * request renders nothing at all, because a warning shown to everyone is a
+ * warning nobody reads. It carries the export with it rather than pointing at
+ * the File menu, since the whole problem is that someone at risk of losing a
+ * campaign has no reason to go looking there.
+ */
+
+import { useCallback, useEffect, useState } from "react";
+import { exportCampaign } from "@/lib/services";
+import { downloadZip } from "@/lib/export/download";
+import { safeFileName } from "@/lib/export/files";
+import { isAtRisk, requestPersistence } from "@/lib/storage/persistence";
+import { useCampaign } from "./campaign-context";
+
+const DISMISS_KEY = "notesapp.storage-warning-dismissed";
+
+/**
+ * Dismissal is remembered for good, not for the session.
+ *
+ * The risk does not go away, but a bar that returns every morning teaches the
+ * GM to dismiss it without reading — which costs more than it protects. The
+ * export stays in the File menu for anyone who wants it afterwards.
+ */
+function readDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(DISMISS_KEY) === "1";
+  } catch {
+    // Private mode, or storage blocked outright. Showing the warning is the
+    // safe side of this particular coin.
+    return false;
+  }
+}
+
+export function StorageGuard() {
+  const { campaign } = useCampaign();
+  const [atRisk, setAtRisk] = useState(false);
+  // Read straight into state rather than in an effect. StorageGuard renders
+  // inside AppShell, which page.tsx only mounts once it is on the client, so
+  // there is no server render here to disagree with — and readDismissed()
+  // answers false if it is ever reached without a window anyway.
+  const [dismissed, setDismissed] = useState(readDismissed);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    // Asking the browser is a subscription to an external system, which is
+    // what an effect is for; the answer arrives in a callback rather than
+    // synchronously, so it does not cascade renders.
+    void requestPersistence().then((status) => {
+      if (!cancelled) setAtRisk(isAtRisk(status));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const dismiss = useCallback(() => {
+    setDismissed(true);
+    try {
+      window.localStorage.setItem(DISMISS_KEY, "1");
+    } catch {
+      // Nothing to do: the banner stays gone for this session either way.
+    }
+  }, []);
+
+  const backUp = useCallback(async () => {
+    if (!campaign) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const files = await exportCampaign(campaign.id);
+      downloadZip(safeFileName(campaign.name) + ".zip", files);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }, [campaign]);
+
+  if (!atRisk || dismissed) return null;
+
+  return (
+    <div
+      role="status"
+      data-testid="storage-warning"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-candle/40 bg-candle/10 px-3 py-2 text-xs text-ink"
+    >
+      <span>
+        <strong className="font-medium">This browser has not guaranteed storage for your campaign.</strong>{" "}
+        It is saved on this device, but the browser may clear it if space runs
+        low. A backup is the only copy that would survive that.
+      </span>
+
+      <span className="ml-auto flex items-center gap-2">
+        {failed && (
+          <span className="text-blood" data-testid="storage-backup-failed">
+            The backup failed.
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={backUp}
+          disabled={busy || !campaign}
+          data-testid="storage-backup"
+          className="rounded border border-strong px-2 py-0.5 hover:bg-raised disabled:opacity-50"
+        >
+          {busy ? "Preparing…" : "Download a backup"}
+        </button>
+        <button
+          type="button"
+          onClick={dismiss}
+          data-testid="storage-dismiss"
+          className="rounded border border-hair px-2 py-0.5 text-ink-muted hover:border-strong hover:text-ink"
+        >
+          Dismiss
+        </button>
+      </span>
+    </div>
+  );
+}
