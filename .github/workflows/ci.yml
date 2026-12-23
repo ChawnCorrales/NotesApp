@@ -45,6 +45,14 @@ jobs:
       # dependency version that nobody has on their machine.
       - run: npm ci
 
+      # Next generates the route, page and layout types into .next/types, and
+      # src/app/layout.tsx uses one of them (LayoutProps). On a clean checkout
+      # they do not exist yet, so a type-check that runs before this fails on a
+      # name that resolves perfectly well on a machine with a stale .next lying
+      # around. typegen writes them without the cost of a full build.
+      - name: Generate Next route types
+        run: npm run typegen
+
       - name: Type-check the app
         run: npx tsc --noEmit
 
