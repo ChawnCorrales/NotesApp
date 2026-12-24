@@ -71,9 +71,21 @@ jobs:
         run: npm run build
 
   e2e:
-    name: End-to-end tests
+    # One shard per runner. The suite's own wall clock is ~6.8 minutes and the
+    # setup around it is ~1, so splitting the tests four ways brings the job to
+    # roughly three minutes rather than eight. Not four times faster: every
+    # shard pays the setup and starts its own dev server, and those costs do
+    # not divide.
+    name: End-to-end tests (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      # Without this, one failing shard cancels the others and the run reports
+      # a fraction of what actually broke — the opposite of what you want when
+      # a change breaks tests across the suite.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -110,20 +122,71 @@ jobs:
 
       # playwright.config.ts starts `npm run dev` itself through webServer, so
       # there is no server to launch here.
+      #
+      # The denominator must match the matrix above: Playwright splits the
+      # suite into that many slices and runs the one asked for, so a mismatch
+      # silently skips tests rather than failing.
       - name: Run Playwright
-        run: npx playwright test
+        run: npx playwright test --shard=${{ matrix.shard }}/4
 
       # always(), not failure(). A test that fails and then passes on retry
       # leaves the job green, so a failure() condition throws away the trace
       # for the one kind of problem that is hardest to reproduce locally.
       # test-results/ carries the traces themselves; the report links them.
-      - name: Keep the Playwright report and traces
+      # always(), not failure(). A test that fails and then passes on retry
+      # leaves the job green, so a failure() condition throws away the blob for
+      # the one kind of problem that is hardest to reproduce locally.
+      #
+      # Named per shard because artifact names have to be unique within a run,
+      # and because the merge job finds them by that pattern.
+      - name: Keep this shard's blob report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-${{ matrix.shard }}
+          path: blob-report/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Four shards produce four blob reports that each know nothing of the others.
+  # This is what turns them back into one run: a single html report, with the
+  # traces the shards captured embedded in it, so a flake is one artifact to
+  # open rather than a hunt through four.
+  e2e-report:
+    name: Playwright report
+    # always(), so the report exists precisely when the suite failed, which is
+    # when anyone wants to read it.
+    if: always()
+    needs: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # For the Playwright CLI that does the merging. No browsers needed: this
+      # job reads blob reports, it does not run tests.
+      - run: npm ci
+
+      - name: Collect the shards' blob reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: blob-report-*
+          path: all-blob-reports
+          merge-multiple: true
+
+      - name: Merge them into one report
+        run: npx playwright merge-reports --reporter html ./all-blob-reports
+
+      - name: Keep the merged report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
-          path: |
-            playwright-report/
-            test-results/
+          path: playwright-report/
           retention-days: 7
           if-no-files-found: ignore
