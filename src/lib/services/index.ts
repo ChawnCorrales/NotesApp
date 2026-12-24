@@ -235,4 +235,4 @@ export { renameCampaign } from "./repository";
  * concern today. With a server it becomes "the campaigns this actor can open",
  * which is the natural place for the first permission check.
  */
-export { ensureCampaign } from "../db/db";
+export { ensureCampaign, createCampaign, listCampaigns } from "../db/db";

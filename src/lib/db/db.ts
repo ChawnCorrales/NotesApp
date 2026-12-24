@@ -11,6 +11,7 @@
 import Dexie, { type Table } from "dexie";
 import { NOT_DELETED } from "./types";
 import type {
+  ID,
   Campaign,
   Collection,
   CollectionMember,
@@ -332,6 +333,55 @@ async function pickCampaign(campaigns: Campaign[]): Promise<Campaign> {
   return best;
 }
 
+/** The built-in categories every campaign starts with. */
+async function seedEntityTypes(campaignId: ID): Promise<void> {
+  await db.entityTypes.bulkAdd(
+    BUILT_IN_ENTITY_TYPES.map((type, index) => ({
+      id: newId(),
+      campaignId,
+      name: type.name,
+      icon: type.icon,
+      themeKey: type.themeKey,
+      isBuiltIn: true,
+      sortOrder: index,
+      hidden: false,
+    })),
+  );
+}
+
+/**
+ * Starts a second campaign, on purpose this time.
+ *
+ * Shares provisioning with first launch rather than only adding the row: a
+ * campaign with no entity categories has nothing to file anything under, so
+ * the canon would open empty and the create-entity dialog would have no
+ * choices in it. Same transaction, for the same reason ensureCampaign uses
+ * one — a half-made campaign is worse than none.
+ */
+export async function createCampaign(name: string): Promise<Campaign> {
+  const trimmed = name.trim() || "Untitled Campaign";
+  return db.transaction("rw", db.campaigns, db.entityTypes, async () => {
+    const now = Date.now();
+    const campaign: Campaign = {
+      id: newId(),
+      name: trimmed,
+      description: "",
+      themeId: "grimoire",
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.campaigns.add(campaign);
+    await seedEntityTypes(campaign.id);
+    return campaign;
+  });
+}
+
+/** Every campaign, oldest first, so the list does not reshuffle as they change. */
+export async function listCampaigns(): Promise<Campaign[]> {
+  const all = await db.campaigns.toArray();
+  return all.sort((a, b) => a.createdAt - b.createdAt);
+}
+
 /**
  * Ensures there is a campaign to write into.
  *
@@ -346,7 +396,7 @@ async function pickCampaign(campaigns: Campaign[]): Promise<Campaign> {
  * transactions over the same store, so the second caller here observes the
  * first's write instead of racing it.
  */
-export async function ensureCampaign(): Promise<Campaign> {
+export async function ensureCampaign(preferredId?: ID): Promise<Campaign> {
   return db.transaction(
     "rw",
     db.campaigns,
@@ -355,7 +405,18 @@ export async function ensureCampaign(): Promise<Campaign> {
     db.entities,
     async () => {
       const existing = await db.campaigns.toArray();
-      if (existing.length > 0) return pickCampaign(existing);
+      if (existing.length > 0) {
+        // An explicit choice beats the heuristic. pickCampaign answers "which
+        // campaign did the GM mean?" when nobody has said; once somebody has,
+        // guessing over the top of them is how you strand a GM in the campaign
+        // they just left — a new one is empty, and empty always loses the
+        // count.
+        if (preferredId) {
+          const chosen = existing.find((campaign) => campaign.id === preferredId);
+          if (chosen) return chosen;
+        }
+        return pickCampaign(existing);
+      }
 
       const now = Date.now();
       const campaign: Campaign = {
@@ -368,18 +429,7 @@ export async function ensureCampaign(): Promise<Campaign> {
       };
 
       await db.campaigns.add(campaign);
-      await db.entityTypes.bulkAdd(
-        BUILT_IN_ENTITY_TYPES.map((type, index) => ({
-          id: newId(),
-          campaignId: campaign.id,
-          name: type.name,
-          icon: type.icon,
-          themeKey: type.themeKey,
-          isBuiltIn: true,
-          sortOrder: index,
-          hidden: false,
-        })),
-      );
+      await seedEntityTypes(campaign.id);
 
       return campaign;
     },

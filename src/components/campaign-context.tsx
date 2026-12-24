@@ -20,14 +20,20 @@ import {
   type ReactNode,
 } from "react";
 import {
+  createCampaign,
   ensureCampaign,
   getCampaign,
+  listCampaigns,
   listAliases,
   listEntities,
   listEntityTypes,
   reindexCampaign,
 } from "@/lib/services";
 import type { Campaign, Entity, EntityAlias, EntityType } from "@/lib/db/types";
+import {
+  readCurrentCampaign,
+  writeCurrentCampaign,
+} from "@/lib/storage/current-campaign";
 import { EntityRecognizer } from "@/lib/entities/recognizer";
 import type { EntityDisplayInfo } from "@/lib/editor/entity-highlight";
 
@@ -46,6 +52,12 @@ interface CampaignValue {
   /** Display metadata for a recognised entity, for decorations and popovers. */
   lookup: (entityId: string) => EntityDisplayInfo | undefined;
   ready: boolean;
+  /** Every campaign on this machine, oldest first, for the switcher. */
+  campaigns: Campaign[];
+  /** Opens another campaign and remembers the choice. */
+  switchCampaign: (campaignId: string) => void;
+  /** Starts a new campaign and opens it. */
+  startCampaign: (name: string) => Promise<Campaign>;
 }
 
 const CampaignContext = createContext<CampaignValue | null>(null);
@@ -61,7 +73,7 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    ensureCampaign().then((c) => {
+    ensureCampaign(readCurrentCampaign() ?? undefined).then((c) => {
       if (!cancelled) setProvisioned(c);
     });
     return () => {
@@ -90,6 +102,28 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
   );
 
   const campaign = live ?? provisioned;
+
+  /** The switcher's list. Live, so a campaign started shows up at once. */
+  const campaigns = useLiveQuery(() => listCampaigns(), [], []);
+
+  const switchCampaign = useCallback(
+    (campaignId: string) => {
+      // Remembered before the state changes, so a reload caught mid-switch
+      // still lands on the campaign the GM asked for rather than back on
+      // whichever holds the most notes.
+      writeCurrentCampaign(campaignId);
+      const next = campaigns.find((entry) => entry.id === campaignId);
+      if (next) setProvisioned(next);
+    },
+    [campaigns],
+  );
+
+  const startCampaign = useCallback(async (name: string) => {
+    const created = await createCampaign(name);
+    writeCurrentCampaign(created.id);
+    setProvisioned(created);
+    return created;
+  }, []);
 
   const entities = useLiveQuery(
     () => (campaignId ? listEntities(campaignId) : Promise.resolve<Entity[]>([])),
@@ -172,6 +206,9 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       recognizer,
       lookup,
       ready: Boolean(campaign) && entityTypes.length > 0,
+      campaigns,
+      switchCampaign,
+      startCampaign,
     }),
     [
       campaign,
@@ -182,6 +219,9 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       typeById,
       recognizer,
       lookup,
+      campaigns,
+      switchCampaign,
+      startCampaign,
     ],
   );
 
