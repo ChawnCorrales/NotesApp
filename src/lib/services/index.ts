@@ -227,6 +227,7 @@ export {
 
 /* --------------------------------------------------------------- campaign */
 export { getCampaign } from "./reads";
+export { renameCampaign } from "./repository";
 /**
  * Provisioning the first campaign.
  *

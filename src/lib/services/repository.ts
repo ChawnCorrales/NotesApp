@@ -551,6 +551,22 @@ export async function createEntity({
  * next scan, and relationships reference the id, so both survive untouched.
  * This is the §62 requirement that renaming preserves existing relationships.
  */
+/**
+ * Renames the campaign.
+ *
+ * Refuses a blank name, the way renameFolder does. A note may sit untitled
+ * while it is being written — the editor shows a placeholder and nothing is
+ * lost — but the campaign's name is the sidebar header and the canon heading,
+ * so an empty one leaves the GM looking at a blank chrome with no way back to
+ * what it used to say. The caller keeps a draft, so typing still feels normal;
+ * it is only the write that is refused.
+ */
+export async function renameCampaign(campaignId: ID, name: string): Promise<void> {
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  await db.campaigns.update(campaignId, { name: trimmed, updatedAt: Date.now() });
+}
+
 export async function renameEntity(entityId: ID, name: string): Promise<void> {
   await db.entities.update(entityId, { name: name.trim(), updatedAt: Date.now() });
 }

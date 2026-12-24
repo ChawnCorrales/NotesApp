@@ -21,6 +21,7 @@ import {
 } from "react";
 import {
   ensureCampaign,
+  getCampaign,
   listAliases,
   listEntities,
   listEntityTypes,
@@ -56,19 +57,39 @@ const FALLBACK_THEME_KEY = "concept";
 const REINDEX_DEBOUNCE_MS = 400;
 
 export function CampaignProvider({ children }: { children: ReactNode }) {
-  const [campaign, setCampaign] = useState<Campaign | null>(null);
+  const [provisioned, setProvisioned] = useState<Campaign | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     ensureCampaign().then((c) => {
-      if (!cancelled) setCampaign(c);
+      if (!cancelled) setProvisioned(c);
     });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const campaignId = campaign?.id;
+  const campaignId = provisioned?.id;
+
+  /**
+   * The campaign row, read live rather than held as the snapshot it arrived as.
+   *
+   * ensureCampaign provisions once — it creates the campaign and seeds the
+   * built-in entity types — and returns what it found or made. That value does
+   * not change afterwards, so renaming the campaign would write the new name
+   * to Dexie while the sidebar header and the canon heading went on showing
+   * the old one until a reload.
+   *
+   * Falls back to the provisioned row for the first paint, before the live
+   * query has resolved, so nothing flashes empty on load.
+   */
+  const live = useLiveQuery(
+    () => (campaignId ? getCampaign(campaignId) : Promise.resolve(undefined)),
+    [campaignId],
+    undefined,
+  );
+
+  const campaign = live ?? provisioned;
 
   const entities = useLiveQuery(
     () => (campaignId ? listEntities(campaignId) : Promise.resolve<Entity[]>([])),
