@@ -236,3 +236,17 @@ export { renameCampaign } from "./repository";
  * which is the natural place for the first permission check.
  */
 export { ensureCampaign, createCampaign, listCampaigns } from "../db/db";
+
+/**
+ * Starting a campaign from one that already exists.
+ *
+ * A campaign ends and the group stays together, so the world outlives the
+ * story that built it. Copies rather than shares: see fork.ts for why a
+ * shared world would make the sequel rewrite its own history.
+ */
+export {
+  forkCampaign,
+  FORK_EVERYTHING,
+  FORK_THE_WORLD,
+  type ForkSelection,
+} from "../db/fork";

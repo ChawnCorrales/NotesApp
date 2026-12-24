@@ -22,8 +22,10 @@ import {
 import {
   createCampaign,
   ensureCampaign,
+  forkCampaign,
   getCampaign,
   listCampaigns,
+  type ForkSelection,
   listAliases,
   listEntities,
   listEntityTypes,
@@ -58,6 +60,11 @@ interface CampaignValue {
   switchCampaign: (campaignId: string) => void;
   /** Starts a new campaign and opens it. */
   startCampaign: (name: string) => Promise<Campaign>;
+  /** Starts a campaign from the current one, carrying what is selected. */
+  forkCurrentCampaign: (
+    name: string,
+    selection: ForkSelection,
+  ) => Promise<Campaign | null>;
 }
 
 const CampaignContext = createContext<CampaignValue | null>(null);
@@ -116,6 +123,17 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       if (next) setProvisioned(next);
     },
     [campaigns],
+  );
+
+  const forkCurrentCampaign = useCallback(
+    async (name: string, selection: ForkSelection) => {
+      if (!campaign) return null;
+      const created = await forkCampaign(campaign.id, name, selection);
+      writeCurrentCampaign(created.id);
+      setProvisioned(created);
+      return created;
+    },
+    [campaign],
   );
 
   const startCampaign = useCallback(async (name: string) => {
@@ -209,6 +227,7 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       campaigns,
       switchCampaign,
       startCampaign,
+      forkCurrentCampaign,
     }),
     [
       campaign,
@@ -222,6 +241,7 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       campaigns,
       switchCampaign,
       startCampaign,
+      forkCurrentCampaign,
     ],
   );
 

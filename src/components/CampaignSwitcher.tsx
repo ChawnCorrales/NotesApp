@@ -16,10 +16,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useCampaign } from "./campaign-context";
+import { ForkCampaignDialog } from "./ForkCampaignDialog";
+import type { ForkSelection } from "@/lib/services";
 
 export function CampaignSwitcher() {
-  const { campaign, campaigns, switchCampaign, startCampaign } = useCampaign();
+  const { campaign, campaigns, switchCampaign, startCampaign, forkCurrentCampaign } =
+    useCampaign();
   const [open, setOpen] = useState(false);
+  const [forking, setForking] = useState(false);
 
   // Escape closes it, the way every other transient surface in the app behaves.
   useEffect(() => {
@@ -47,6 +51,14 @@ export function CampaignSwitcher() {
     setOpen(false);
     await startCampaign("Untitled Campaign");
   }, [startCampaign]);
+
+  const fork = useCallback(
+    async (name: string, selection: ForkSelection) => {
+      await forkCurrentCampaign(name, selection);
+      setForking(false);
+    },
+    [forkCurrentCampaign],
+  );
 
   return (
     <div className="relative border-b border-hair px-4 py-4">
@@ -86,6 +98,20 @@ export function CampaignSwitcher() {
             </button>
           ))}
 
+          {campaign && (
+            <button
+              type="button"
+              data-testid="campaign-fork"
+              onClick={() => {
+                setOpen(false);
+                setForking(true);
+              }}
+              className="block w-full border-t border-hair px-3 py-2 text-left text-sm text-ink-muted hover:bg-candle/10"
+            >
+              ❧ Start from this one
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="campaign-new"
@@ -95,6 +121,14 @@ export function CampaignSwitcher() {
             + New campaign
           </button>
         </div>
+      )}
+
+      {forking && campaign && (
+        <ForkCampaignDialog
+          sourceName={campaign.name}
+          onFork={fork}
+          onClose={() => setForking(false)}
+        />
       )}
     </div>
   );
