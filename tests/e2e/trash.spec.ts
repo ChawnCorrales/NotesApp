@@ -13,6 +13,7 @@ import {
   openApp,
   settle,
   typeInEditor,
+  saved,
 } from "./helpers";
 
 function sidebar(page: Page) {
@@ -53,7 +54,7 @@ test("a trashed note is restored with its content intact", async ({ page }) => {
 
   await createNote(page, "Session 1");
   await typeInEditor(page, "The party made camp beside the river.");
-  await settle(page);
+  await saved(page, "The party made camp beside the river.");
 
   await noteRow(page, "Session 1").getByRole("button", { name: "Delete Session 1" }).click();
   await openTrash(page);
@@ -78,7 +79,7 @@ test("a trashed note drops out of an entity's backlinks, and returns on restore"
 
   await createNote(page, "Session 5");
   await typeInEditor(page, "A letter arrived from Marrow.");
-  await settle(page);
+  await saved(page, "A letter arrived from Marrow.");
 
   // Reached through the mention itself, which is how a GM would get there.
   await mentions(page).first().click();
@@ -104,7 +105,7 @@ test("a trashed note is excluded from search", async ({ page }) => {
 
   await createNote(page, "Session 1");
   await typeInEditor(page, "The Ashen Crown was lost at Hollowbridge.");
-  await settle(page);
+  await saved(page, "The Ashen Crown was lost at Hollowbridge.");
 
   await sidebar(page).getByLabel("Search").fill("Hollowbridge");
   await sidebar(page).getByLabel("Search").press("Enter");

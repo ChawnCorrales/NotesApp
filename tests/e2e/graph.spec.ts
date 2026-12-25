@@ -14,6 +14,7 @@ import {
   openApp,
   settle,
   typeInEditor,
+  saved,
 } from "./helpers";
 
 function graphNodes(page: Page) {
@@ -44,7 +45,6 @@ test("entities appear as nodes and lead back to their page", async ({ page }) =>
 
   await createEntity(page, "S1", "The shop belongs to Marrow", "Marrow", "Characters");
   await createEntity(page, "S2", "The road runs to Greyhaven", "Greyhaven", "Locations");
-  await settle(page);
 
   await openMindMap(page);
 
@@ -94,7 +94,7 @@ test("aliases do not produce a second node for the same entity", async ({ page }
 
   await createNote(page, "Session 9");
   await typeInEditor(page, "Verena and the Crimson Monarch are the same person.");
-  await settle(page);
+  await saved(page, "Verena and the Crimson Monarch are the same person.");
 
   await openMindMap(page);
 
@@ -107,7 +107,6 @@ test("category filters hide and restore nodes", async ({ page }) => {
 
   await createEntity(page, "S1", "The shop belongs to Marrow", "Marrow", "Characters");
   await createEntity(page, "S2", "The road runs to Greyhaven", "Greyhaven", "Locations");
-  await settle(page);
 
   await openMindMap(page);
   await expect(graphNodes(page)).toHaveCount(2);
@@ -147,7 +146,6 @@ async function buildChain(page: Page) {
   await createEntity(page, "S2", "They rode to Greyhaven", "Greyhaven", "Locations");
   await createEntity(page, "S3", "The Cult meets at dusk", "Cult", "Factions");
   await createEntity(page, "S4", "Ash waits alone", "Ash", "Characters");
-  await settle(page);
 
   // Relate them by hand, so the edges are stated rather than inferred.
   await relate(page, "Characters", "Marrow", "works in", "Greyhaven");
@@ -260,7 +258,6 @@ async function twoEntities(page: Page) {
   await openApp(page);
   await createEntity(page, "S1", "The shop belongs to Marrow", "Marrow", "Characters");
   await createEntity(page, "S2", "The road runs to Greyhaven", "Greyhaven", "Locations");
-  await settle(page);
   await openMindMap(page);
   await expect(graphNodes(page)).toHaveCount(2);
 }
@@ -270,7 +267,6 @@ async function threeEntities(page: Page) {
   await createEntity(page, "S1", "The shop belongs to Marrow", "Marrow", "Characters");
   await createEntity(page, "S2", "The road runs to Greyhaven", "Greyhaven", "Locations");
   await createEntity(page, "S3", "They all fear the Hollow Court", "Hollow Court", "Factions");
-  await settle(page);
   await openMindMap(page);
   await expect(graphNodes(page)).toHaveCount(3);
 }
@@ -1136,7 +1132,6 @@ test("a new entity does not rearrange the ones already there", async ({
   const before = await arrangement(page);
 
   await createEntity(page, "S4", "The cutpurse they call Quill", "Quill", "Characters");
-  await settle(page);
   await openMindMap(page);
   await expect(graphNodes(page)).toHaveCount(4);
   await settledNodeTransform(graphNodes(page).filter({ hasText: "Quill" }));

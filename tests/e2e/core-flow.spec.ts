@@ -17,6 +17,7 @@ import {
   openSidebarNote,
   settle,
   typeInEditor,
+  saved,
 } from "./helpers";
 
 test("flag a name once, and later mentions link themselves", async ({ page }) => {
@@ -96,13 +97,12 @@ test("an entity created after the fact backlinks notes already written", async (
   // The GM has been writing about Greyhaven for weeks before flagging it.
   await createNote(page, "Old Session");
   await typeInEditor(page, "They made camp outside Greyhaven and waited.");
-  await settle(page);
+  await saved(page, "They made camp outside Greyhaven and waited.");
 
   await createNote(page, "New Session");
   await typeInEditor(page, "The road leads back to Greyhaven");
   await createEntityFromTrailingWord(page, "Greyhaven", "Locations");
 
-  await settle(page);
 
   // The older note must appear too, without ever being reopened or edited.
   await expect(page.getByText(/Mentioned in 2 notes/)).toBeVisible();

@@ -52,7 +52,6 @@ test("an entity can be deleted, and the writing is untouched", async ({ page }) 
   await createNote(page, "Session 1");
   await typeInEditor(page, "The party meets Marrow at dusk.");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   await content(page).getByTestId("delete-entity").click();
   // The confirmation says what goes with it rather than just asking twice.
@@ -75,7 +74,6 @@ test("deleting is refused until confirmed", async ({ page }) => {
   await createNote(page, "Session 1");
   await typeInEditor(page, "The party meets Marrow at dusk.");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   await content(page).getByTestId("delete-entity").click();
   await content(page).getByRole("button", { name: "Cancel" }).click();
@@ -93,7 +91,6 @@ test("merging a duplicate keeps the mentions both of them collected", async ({
   await createNote(page, "Session 1");
   await typeInEditor(page, "The party meets Marrow at dusk.");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   // A second name for the same person. Deliberately not "Old Marrow": once
   // Marrow is recognised it renders as its own element, so no single text node
@@ -101,7 +98,6 @@ test("merging a duplicate keeps the mentions both of them collected", async ({
   await createNote(page, "Session 2");
   await typeInEditor(page, "A letter arrives from Blackthumb.");
   await createEntityFromTrailingWord(page, "Blackthumb", "Characters");
-  await settle(page);
 
   await openEntity(page, "Characters", "Blackthumb");
   await content(page).getByTestId("merge-entity").click();
@@ -125,10 +121,8 @@ test("merging leaves one entity where there were two", async ({ page }) => {
   await createNote(page, "Session 1");
   await typeInEditor(page, "Marrow and Blackthumb are the same person.");
   await createEntityFromTrailingWord(page, "Blackthumb", "Characters");
-  await settle(page);
   await openSidebarNote(page, "Session 1");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   await openEntity(page, "Characters", "Blackthumb");
   await content(page).getByTestId("merge-entity").click();
@@ -147,7 +141,6 @@ test("merge is offered before delete, and unavailable with nothing to merge into
   await createNote(page, "Session 1");
   await typeInEditor(page, "The party meets Marrow at dusk.");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   // The only entity in the campaign: there is nowhere to merge it.
   await expect(content(page).getByTestId("merge-entity")).toBeDisabled();

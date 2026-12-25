@@ -199,7 +199,6 @@ test("a collection's tiles slide when one is taken out", async ({ page }) => {
   await createNote(page, "Session 12");
   await typeInEditor(page, "The shop belongs to Marrow");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   // Invent the collection from the first entity, then file the second into it.
   await content(page).getByTestId("add-to-collection").click();
@@ -210,7 +209,6 @@ test("a collection's tiles slide when one is taken out", async ({ page }) => {
   await createNote(page, "Session 13");
   await typeInEditor(page, "Beside him stands Alder");
   await createEntityFromTrailingWord(page, "Alder", "Characters");
-  await settle(page);
   await content(page).getByTestId("add-to-collection").click();
   await page
     .getByRole("menu", { name: "Collections" })

@@ -14,8 +14,8 @@ import {
   createEntityFromTrailingWord,
   createNote,
   openApp,
-  settle,
   typeInEditor,
+  saved,
 } from "./helpers";
 
 /** Opens the collections popover on whatever page is showing. */
@@ -33,7 +33,6 @@ test("a note and an entity can be filed into the same collection", async ({ page
   await createNote(page, "Session 12");
   await typeInEditor(page, "Marrow keeps a shop in Greyhaven.");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   // Creating the entity landed us on its page, so file the entity first —
   // inventing the collection here rather than going somewhere to make it.
@@ -82,7 +81,7 @@ test("collections are browsable, and a card shows what it holds", async ({ page 
   await openApp(page);
   await createNote(page, "Session 12");
   await typeInEditor(page, "They met at dusk.");
-  await settle(page);
+  await saved(page, "They met at dusk.");
 
   await openCollectionPopover(page);
   await page.getByLabel("New collection name").fill("Arc One");
@@ -104,7 +103,7 @@ test("removing a note from a collection keeps the note", async ({ page }) => {
   await openApp(page);
   await createNote(page, "Session 12");
   await typeInEditor(page, "They met at dusk.");
-  await settle(page);
+  await saved(page, "They met at dusk.");
 
   await openCollectionPopover(page);
   await page.getByLabel("New collection name").fill("Arc One");
@@ -135,7 +134,7 @@ test("deleting a collection leaves its contents alone", async ({ page }) => {
   await openApp(page);
   await createNote(page, "Session 12");
   await typeInEditor(page, "They met at dusk.");
-  await settle(page);
+  await saved(page, "They met at dusk.");
 
   await openCollectionPopover(page);
   await page.getByLabel("New collection name").fill("Arc One");
@@ -163,7 +162,7 @@ test("a collection survives a reload", async ({ page }) => {
   await openApp(page);
   await createNote(page, "Session 12");
   await typeInEditor(page, "They met at dusk.");
-  await settle(page);
+  await saved(page, "They met at dusk.");
 
   await openCollectionPopover(page);
   await page.getByLabel("New collection name").fill("Arc One");
