@@ -250,6 +250,18 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * The campaign context, or null outside a CampaignProvider.
+ *
+ * Exists for NavigationProvider, which needs to know when the campaign changes
+ * but must not depend on one: tabs are worth testing on their own, and a
+ * throwing accessor would force every such test to mount a campaign it has no
+ * use for.
+ */
+export function useCampaignIfAny(): CampaignValue | null {
+  return useContext(CampaignContext);
+}
+
 export function useCampaign(): CampaignValue {
   const value = useContext(CampaignContext);
   if (!value) throw new Error("useCampaign must be used inside CampaignProvider");
