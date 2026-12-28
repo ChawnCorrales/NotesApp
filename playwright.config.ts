@@ -21,12 +21,15 @@ export default defineConfig({
   // racing the assertions. Two is a good trade on a developer machine.
   workers: process.env.CI ? 1 : 2,
   // "github" annotates the run inline but writes nothing to disk, so on its
-  // own it leaves a failure with no artifact to open afterwards. The html
-  // reporter is what collects the traces captured below into a folder worth
-  // uploading.
-  reporter: process.env.CI
-    ? [["github"], ["html", { open: "never" }]]
-    : [["list"]],
+  // own it leaves a failure with no artifact to open afterwards.
+  //
+  // "blob" rather than "html" because CI runs the suite in shards, and an html
+  // reporter per shard would produce four partial reports that each know
+  // nothing of the others — no way to see the run as a whole, and four
+  // artifacts to open before finding the failure. Blob reports are the
+  // intermediate form built for this: the workflow merges them into one html
+  // report afterwards, with the traces captured below embedded in it.
+  reporter: process.env.CI ? [["github"], ["blob"]] : [["list"]],
 
   use: {
     baseURL: BASE_URL,
