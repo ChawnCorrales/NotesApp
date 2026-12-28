@@ -35,7 +35,6 @@ test("imported notes are recognised and backlinked", async ({ page }) => {
   await createNote(page, "Names");
   await typeInEditor(page, "A name to remember: Marrow");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   await importFiles(page, [
     markdownFile(

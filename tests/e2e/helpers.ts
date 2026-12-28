@@ -149,6 +149,43 @@ export async function createEntityFromTrailingWord(
   await dialog.getByRole("button", { name: category, exact: true }).click();
   await dialog.getByRole("button", { name: "Create entity" }).click();
   await expect(dialog).toBeHidden();
+
+  // Wait for recognition, not for a fixed interval.
+  //
+  // The entity row exists the moment the dialog closes, but almost everything a
+  // caller does next depends on the word having been indexed as a mention: the
+  // backlinks list, the popover, the merge dialog's options. That takes a
+  // debounced reindex, which is why every one of these calls used to be
+  // followed by settle() — a flat 1.6 seconds whether the work took that long
+  // or 40ms.
+  //
+  // Creating an entity navigates to its page, so there is no editor on screen
+  // and no decoration to wait for; the page's own count is the observable end
+  // of the chain instead. Waiting for it is both faster and stricter, since a
+  // reindex that never happens now fails here rather than surfacing as a
+  // confusing assertion three lines later.
+  await expect(content(page).getByText(/Mentioned in [1-9]\d* notes?/)).toBeVisible();
+}
+
+/**
+ * Waits until what was typed has actually reached IndexedDB.
+ *
+ * typeInEditor already waits for ProseMirror to hold the text, which is a
+ * different claim: the document is debounced on its way to storage, so the DOM
+ * can be right while nothing is saved. Tests that delete, restore, reload or
+ * read the store need the save itself, which is what this waits for.
+ *
+ * Deliberately separate from typeInEditor rather than folded into it. Most
+ * callers only care about the DOM, and making every one of them wait for a
+ * write is how a helper that was supposed to save time ends up costing it.
+ */
+export async function saved(page: Page, text: string): Promise<void> {
+  await expect
+    .poll(async () => {
+      const notes = (await readStore(page, "notes")) as { contentText?: string }[];
+      return notes.some((note) => (note.contentText ?? "").includes(text));
+    })
+    .toBe(true);
 }
 
 /** Waits for debounced persistence to land before asserting on stored state. */

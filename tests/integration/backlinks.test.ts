@@ -8,6 +8,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { getBacklinks, getMentionCounts } from "@/lib/services";
+import { db } from "@/lib/db/db";
 import {
   createNoteWithText,
   createNpc,
@@ -122,8 +123,17 @@ describe("backlinks", () => {
     const older = await createNoteWithText(campaign.id, "Older", "Marrow writes.");
     await createNoteWithText(campaign.id, "Newer", "Marrow again.");
 
-    // Touch the older note so it becomes the most recent.
+    // Touch the older note so it becomes the most recent. The edit is real, so
+    // this also covers the mentions surviving a rewrite.
     await writeNote(campaign.id, older.id, "Marrow writes once more.");
+    // Then say outright that it is newer, rather than trusting the clock to
+    // have moved. writeNote stamps Date.now(), and all three writes above fit
+    // inside one millisecond on a fast machine: the timestamps tie, the sort
+    // comparator returns 0, and the order falls back to however the rows came
+    // out of the store - which, for random UUID keys, is anyone's guess. It
+    // passed here and failed on CI for exactly that reason. The two equivalent
+    // tests in access-patterns.test.ts already do it this way.
+    await db.notes.update(older.id, { updatedAt: Date.now() + 1000 });
 
     const backlinks = await getBacklinks(marrow.id);
     expect(backlinks[0].title).toBe("Older");

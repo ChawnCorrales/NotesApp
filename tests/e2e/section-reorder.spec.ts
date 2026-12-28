@@ -153,7 +153,6 @@ test("an entity dropped on a section still files it there", async ({ page }) => 
   await createNote(page, "Session 1");
   await typeInEditor(page, "The party meets Marrow at dusk.");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   const orderBefore = await sidebarOrder(page);
 

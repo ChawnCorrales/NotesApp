@@ -14,8 +14,8 @@ import {
   createEntityFromTrailingWord,
   createNote,
   openApp,
-  settle,
   typeInEditor,
+  saved,
 } from "./helpers";
 
 function sidebar(page: Page) {
@@ -38,7 +38,6 @@ async function setUpMarrow(page: Page) {
   await createNote(page, "Session 1");
   await typeInEditor(page, "The party meets Marrow at dusk.");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   await section(page, "Characters").click();
   await expect(card(page, "Marrow")).toBeVisible();
@@ -108,7 +107,7 @@ test("a note dragged from the folder tree is not a valid drop", async ({ page })
   await openApp(page);
   await createNote(page, "Session 1");
   await typeInEditor(page, "They met at dusk.");
-  await settle(page);
+  await saved(page, "They met at dusk.");
 
   const note = page.getByTestId("recent-notes").getByRole("button", {
     name: "Session 1",
@@ -153,7 +152,7 @@ test("a note can be dragged from Recent onto a collection card", async ({ page }
   await openApp(page);
   await createNote(page, "Session 12");
   await typeInEditor(page, "They met at dusk.");
-  await settle(page);
+  await saved(page, "They met at dusk.");
 
   await makeCollection(page, "Red Queen");
 

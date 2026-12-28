@@ -79,8 +79,12 @@ test("sections can be renamed, recoloured and hidden", async ({ page }) => {
   await section(page, "Powers That Be")
     .getByRole("button", { name: "Edit Powers That Be" })
     .click();
+  // Hide commits by itself, so there is no Enter to press afterwards. There
+  // used to be, and it was a race: hiding reflows the grid and unmounts the
+  // editor card, so the press landed on a detached input and failed with
+  // "element was detached from the DOM". It only ever surfaced under full-suite
+  // contention, which is why it sat here for a while looking harmless.
   await page.getByRole("button", { name: "Hide" }).click();
-  await page.getByLabel("Section name").press("Enter");
 
   await expect(sections(page)).toHaveCount(11);
   await expect(page.getByRole("button", { name: /Show hidden \(1\)/ })).toBeVisible();

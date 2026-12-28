@@ -58,7 +58,6 @@ test("the menu closes for good after acting on the selection", async ({ page }) 
   await createNote(page, "Session 1");
   await typeInEditor(page, "Ash spoke. Later Ash left. Ash returned.");
   await createEntityFromTrailingWord(page, "Ash", "Characters");
-  await settle(page);
 
   await openSidebarNote(page, "Session 1");
   await expect(content(page).getByLabel("Note title")).toHaveValue("Session 1");
@@ -95,7 +94,6 @@ test("linking a phrase to an existing entity recognises it everywhere", async ({
   await createNote(page, "Session 1");
   await typeInEditor(page, "The party meets Marrow at dusk.");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   // A second note calls him something else entirely.
   await createNote(page, "Session 2");
@@ -127,7 +125,6 @@ test("a linked phrase is recognised in notes written later", async ({ page }) =>
   await createNote(page, "Session 1");
   await typeInEditor(page, "The party meets Marrow at dusk.");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   await createNote(page, "Session 2");
   await typeInEditor(page, "The shopkeeper waits.");
@@ -152,7 +149,6 @@ test("Ignore removes one recognised mention and leaves the others", async ({
   await createNote(page, "Session 1");
   await typeInEditor(page, "Ash spoke. Later Ash left. Ash returned.");
   await createEntityFromTrailingWord(page, "Ash", "Characters");
-  await settle(page);
 
   // Creating an entity opens its page; the menu lives in the editor.
   await openSidebarNote(page, "Session 1");
@@ -180,7 +176,6 @@ test("the ignored occurrence stays ignored after a reload", async ({ page }) => 
   await createNote(page, "Session 1");
   await typeInEditor(page, "Ash spoke. Later Ash left. Ash returned.");
   await createEntityFromTrailingWord(page, "Ash", "Characters");
-  await settle(page);
 
   // Creating an entity opens its page; the menu lives in the editor.
   await openSidebarNote(page, "Session 1");
