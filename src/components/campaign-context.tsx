@@ -20,13 +20,22 @@ import {
   type ReactNode,
 } from "react";
 import {
+  createCampaign,
   ensureCampaign,
+  forkCampaign,
+  getCampaign,
+  listCampaigns,
+  type ForkSelection,
   listAliases,
   listEntities,
   listEntityTypes,
   reindexCampaign,
 } from "@/lib/services";
 import type { Campaign, Entity, EntityAlias, EntityType } from "@/lib/db/types";
+import {
+  readCurrentCampaign,
+  writeCurrentCampaign,
+} from "@/lib/storage/current-campaign";
 import { EntityRecognizer } from "@/lib/entities/recognizer";
 import type { EntityDisplayInfo } from "@/lib/editor/entity-highlight";
 
@@ -45,6 +54,17 @@ interface CampaignValue {
   /** Display metadata for a recognised entity, for decorations and popovers. */
   lookup: (entityId: string) => EntityDisplayInfo | undefined;
   ready: boolean;
+  /** Every campaign on this machine, oldest first, for the switcher. */
+  campaigns: Campaign[];
+  /** Opens another campaign and remembers the choice. */
+  switchCampaign: (campaignId: string) => void;
+  /** Starts a new campaign and opens it. */
+  startCampaign: (name: string) => Promise<Campaign>;
+  /** Starts a campaign from the current one, carrying what is selected. */
+  forkCurrentCampaign: (
+    name: string,
+    selection: ForkSelection,
+  ) => Promise<Campaign | null>;
 }
 
 const CampaignContext = createContext<CampaignValue | null>(null);
@@ -56,19 +76,72 @@ const FALLBACK_THEME_KEY = "concept";
 const REINDEX_DEBOUNCE_MS = 400;
 
 export function CampaignProvider({ children }: { children: ReactNode }) {
-  const [campaign, setCampaign] = useState<Campaign | null>(null);
+  const [provisioned, setProvisioned] = useState<Campaign | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    ensureCampaign().then((c) => {
-      if (!cancelled) setCampaign(c);
+    ensureCampaign(readCurrentCampaign() ?? undefined).then((c) => {
+      if (!cancelled) setProvisioned(c);
     });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const campaignId = campaign?.id;
+  const campaignId = provisioned?.id;
+
+  /**
+   * The campaign row, read live rather than held as the snapshot it arrived as.
+   *
+   * ensureCampaign provisions once — it creates the campaign and seeds the
+   * built-in entity types — and returns what it found or made. That value does
+   * not change afterwards, so renaming the campaign would write the new name
+   * to Dexie while the sidebar header and the canon heading went on showing
+   * the old one until a reload.
+   *
+   * Falls back to the provisioned row for the first paint, before the live
+   * query has resolved, so nothing flashes empty on load.
+   */
+  const live = useLiveQuery(
+    () => (campaignId ? getCampaign(campaignId) : Promise.resolve(undefined)),
+    [campaignId],
+    undefined,
+  );
+
+  const campaign = live ?? provisioned;
+
+  /** The switcher's list. Live, so a campaign started shows up at once. */
+  const campaigns = useLiveQuery(() => listCampaigns(), [], []);
+
+  const switchCampaign = useCallback(
+    (campaignId: string) => {
+      // Remembered before the state changes, so a reload caught mid-switch
+      // still lands on the campaign the GM asked for rather than back on
+      // whichever holds the most notes.
+      writeCurrentCampaign(campaignId);
+      const next = campaigns.find((entry) => entry.id === campaignId);
+      if (next) setProvisioned(next);
+    },
+    [campaigns],
+  );
+
+  const forkCurrentCampaign = useCallback(
+    async (name: string, selection: ForkSelection) => {
+      if (!campaign) return null;
+      const created = await forkCampaign(campaign.id, name, selection);
+      writeCurrentCampaign(created.id);
+      setProvisioned(created);
+      return created;
+    },
+    [campaign],
+  );
+
+  const startCampaign = useCallback(async (name: string) => {
+    const created = await createCampaign(name);
+    writeCurrentCampaign(created.id);
+    setProvisioned(created);
+    return created;
+  }, []);
 
   const entities = useLiveQuery(
     () => (campaignId ? listEntities(campaignId) : Promise.resolve<Entity[]>([])),
@@ -151,6 +224,10 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       recognizer,
       lookup,
       ready: Boolean(campaign) && entityTypes.length > 0,
+      campaigns,
+      switchCampaign,
+      startCampaign,
+      forkCurrentCampaign,
     }),
     [
       campaign,
@@ -161,12 +238,28 @@ export function CampaignProvider({ children }: { children: ReactNode }) {
       typeById,
       recognizer,
       lookup,
+      campaigns,
+      switchCampaign,
+      startCampaign,
+      forkCurrentCampaign,
     ],
   );
 
   return (
     <CampaignContext.Provider value={value}>{children}</CampaignContext.Provider>
   );
+}
+
+/**
+ * The campaign context, or null outside a CampaignProvider.
+ *
+ * Exists for NavigationProvider, which needs to know when the campaign changes
+ * but must not depend on one: tabs are worth testing on their own, and a
+ * throwing accessor would force every such test to mount a campaign it has no
+ * use for.
+ */
+export function useCampaignIfAny(): CampaignValue | null {
+  return useContext(CampaignContext);
 }
 
 export function useCampaign(): CampaignValue {

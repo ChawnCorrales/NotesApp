@@ -32,6 +32,7 @@ import { accentVar } from "@/lib/theme/palette";
 import { useReorderAnimation } from "./reorder-animation";
 import { useSortPreview } from "./sort-preview";
 import { useCampaign } from "./campaign-context";
+import { CampaignSwitcher } from "./CampaignSwitcher";
 import { useNavigation } from "./navigation-context";
 import { ImportMarkdown } from "./ImportMarkdown";
 import { FolderTree } from "./FolderTree";
@@ -155,11 +156,7 @@ export function Sidebar() {
       aria-label="Campaign navigation"
       className="flex h-full w-64 shrink-0 flex-col border-r border-hair bg-surface"
     >
-      <div className="border-b border-hair px-4 py-4">
-        <p className="truncate text-sm font-semibold tracking-wide text-ink">
-          {campaign?.name ?? "…"}
-        </p>
-      </div>
+      <CampaignSwitcher />
 
       <div className="px-3 py-3">
         <input

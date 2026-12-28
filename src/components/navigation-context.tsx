@@ -19,9 +19,11 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
+import { useCampaignIfAny } from "@/components/campaign-context";
 
 export type View =
   | { kind: "canon" }
@@ -106,13 +108,40 @@ function readHomeView(): HomeView {
   return window.localStorage.getItem(HOME_VIEW_KEY) === "graph" ? "graph" : "canon";
 }
 
+/** One tab, showing home. The state every fresh start begins from. */
+function freshTabs(): TabsState {
+  const tab = createTab({ kind: readHomeView() === "graph" ? "graph" : "canon" });
+  return { tabs: [tab], activeId: tab.id };
+}
+
 export function NavigationProvider({ children }: { children: ReactNode }) {
   const [homeView, setHomeViewState] = useState<HomeView>(readHomeView);
 
-  const [state, setState] = useState<TabsState>(() => {
-    const tab = createTab({ kind: readHomeView() === "graph" ? "graph" : "canon" });
-    return { tabs: [tab], activeId: tab.id };
-  });
+  const [state, setState] = useState<TabsState>(freshTabs);
+
+  // Tabs hold ids - a note, an entity, a section, a collection - and every one
+  // of those belongs to a campaign. Switching campaigns swaps the data beneath
+  // them, so what is on screen is suddenly from the campaign just left: an
+  // entity page reporting "Mentioned in 0 notes" and a relationship pointing at
+  // "Unknown", which reads exactly like the campaign has eaten itself.
+  //
+  // Reloading already does the right thing, because tabs are not persisted.
+  // This gives a switch the same fresh start, rather than teaching every view
+  // to notice its own campaign has gone.
+  //
+  // Read optionally: tabs are worth testing without a campaign around them.
+  const campaignId = useCampaignIfAny()?.campaign?.id;
+  const shown = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!campaignId) return;
+    // The first campaign to arrive is the one already on screen, not a switch.
+    if (shown.current === undefined || shown.current === campaignId) {
+      shown.current = campaignId;
+      return;
+    }
+    shown.current = campaignId;
+    setState(freshTabs());
+  }, [campaignId]);
 
   const setHomeView = useCallback((view: HomeView) => {
     setHomeViewState(view);

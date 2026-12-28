@@ -17,6 +17,7 @@ import {
   deleteEntityType,
   reorderEntityTypes,
   updateEntityType,
+  renameCampaign,
 } from "@/lib/services";
 import type { EntityType } from "@/lib/db/types";
 import { DRAG_SECTION } from "@/lib/dnd";
@@ -36,6 +37,14 @@ export function CampaignCanon({ onQuickNote }: { onQuickNote: () => void }) {
   const { navigate, openInNewTab } = useNavigation();
 
   const [editing, setEditing] = useState<string | null>(null);
+  /**
+   * The campaign name while it is being typed.
+   *
+   * null means "show what is stored". Keeping a draft lets the field go
+   * momentarily empty — you have to clear it before retyping — even though
+   * renameCampaign refuses to persist a blank.
+   */
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -104,12 +113,50 @@ export function CampaignCanon({ onQuickNote }: { onQuickNote: () => void }) {
     if (!result.ok) setNotice(result.error.message);
   }, []);
 
+  const renameThisCampaign = useCallback(
+    (value: string) => {
+      setNameDraft(value);
+      if (campaign) void renameCampaign(campaign.id, value);
+    },
+    [campaign],
+  );
+
+  /**
+   * Drops the draft on blur, so the field falls back to what is stored.
+   *
+   * For an ordinary edit this changes nothing — every keystroke already wrote.
+   * It matters when the field was left blank: that write was refused, and
+   * without this the GM would be looking at an empty heading while the
+   * campaign still had its old name.
+   */
+  const settleName = useCallback(() => setNameDraft(null), []);
+
   return (
     <div className="h-full overflow-y-auto px-8 py-7">
       <header className="mb-7 flex flex-wrap items-end gap-3 border-b border-hair pb-5">
         <div>
-          <h1 className="font-semibold tracking-wide text-ink text-2xl">
-            {campaign?.name ?? "Campaign canon"}
+          {/*
+            An input styled as the heading, the same shape the note title
+            uses: the name is the thing you came here to read, so editing it
+            should not need a dialog or a pencil to find first.
+
+            It stays inside the h1 rather than replacing it. Every other view
+            — Collections, Tasks, Trash, Vocabulary — titles itself with a
+            level-one heading, and dropping this one would cost anyone
+            navigating by heading their way into the page. Three e2e helpers
+            also wait on it to know the canon has opened, which is how the
+            omission announced itself.
+          */}
+          <h1>
+            <input
+              value={nameDraft ?? campaign?.name ?? ""}
+              onChange={(event) => renameThisCampaign(event.target.value)}
+              onBlur={settleName}
+              placeholder="Untitled Campaign"
+              aria-label="Campaign name"
+              data-testid="campaign-name"
+              className="w-full bg-transparent font-semibold tracking-wide text-ink text-2xl placeholder:text-ink-faint focus:outline-none"
+            />
           </h1>
           <p className="mt-1 text-sm text-ink-faint">
             Everything your notes have revealed so far.
