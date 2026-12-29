@@ -188,6 +188,35 @@ export async function saved(page: Page, text: string): Promise<void> {
     .toBe(true);
 }
 
+/**
+ * Waits until a new section order has actually reached IndexedDB.
+ *
+ * Reading the sidebar tells you what React has rendered, which is a different
+ * claim: the reorder is written separately, so the DOM can show the new order
+ * while storage still holds the old one. Reloading inside that window reads the
+ * old order back, and the test fails on a machine that is merely fast — which
+ * is what CI is.
+ *
+ * Takes the names the order should start with, so a caller can assert on as
+ * much of the list as it cares about.
+ */
+export async function sectionsStored(page: Page, names: string[]): Promise<void> {
+  await expect
+    .poll(async () => {
+      const types = (await readStore(page, "entityTypes")) as {
+        name: string;
+        sortOrder: number;
+        hidden?: boolean;
+      }[];
+      return types
+        .filter((type) => !type.hidden)
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((type) => type.name)
+        .slice(0, names.length);
+    })
+    .toEqual(names);
+}
+
 /** Waits for debounced persistence to land before asserting on stored state. */
 export async function settle(page: Page): Promise<void> {
   await page.waitForTimeout(SETTLE_MS);

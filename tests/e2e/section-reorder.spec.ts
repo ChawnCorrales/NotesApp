@@ -19,6 +19,7 @@ import {
   createEntityFromTrailingWord,
   createNote,
   openApp,
+  sectionsStored,
   settle,
   typeInEditor,
 } from "./helpers";
@@ -101,9 +102,10 @@ test("dragging a section upwards puts it above the one it landed on", async ({
 test("the new order is still there after a reload", async ({ page }) => {
   await openApp(page);
   await dragOnto(page, section(page, "Locations"), section(page, "Characters"));
-  await expect
-    .poll(async () => (await sidebarOrder(page))[0])
-    .toBe("Locations");
+  // Wait for the write, not the render. The sidebar showing the new order says
+  // React has caught up, which is not the same as the order being on disk - and
+  // a reload in that gap reads the old one back.
+  await sectionsStored(page, ["Locations"]);
 
   await page.reload();
   await expect(sidebar(page).locator("[data-section-name]").first()).toBeVisible();
@@ -264,7 +266,7 @@ test("a section moved by keyboard is still there after a reload", async ({ page 
 
   await section(page, "Locations").focus();
   await page.keyboard.press("Alt+ArrowUp");
-  await expect.poll(async () => (await sidebarOrder(page))[1]).toBe("Locations");
+  await sectionsStored(page, ["Characters", "Locations", "Player Characters"]);
 
   await page.reload();
   await expect(section(page, "Locations")).toBeVisible();
