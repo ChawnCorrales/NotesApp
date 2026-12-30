@@ -774,54 +774,91 @@ export async function syncMentionsForNote(
  * one linear scan per note, and the automaton is shared across all of them.
  */
 export async function reindexCampaign(campaignId: ID): Promise<number> {
-  const recognizer = await buildCampaignRecognizer(campaignId);
+  /*
+   * The read and the write are one transaction, and `notes` is in its scope
+   * even though nothing here writes to it.
+   *
+   * Every mention below is derived from `contentText` as stored. Read that
+   * before a concurrent save and commit the write after it, and this rebuild
+   * deletes the mentions that save had just indexed, replacing them with ones
+   * built from text that is already gone. Nothing repairs it afterwards: a
+   * reindex runs when the vocabulary changes, the vocabulary has not changed
+   * again, and so the backlink stays missing until the note is next edited.
+   *
+   * This is hardening, not a repair: that interleaving could not be reached.
+   * Creating an entity navigates away from the note, which unmounts the
+   * editor and flushes its save about 400ms before this rebuild's debounce
+   * fires, so the read sees fresh text. A probe on the unguarded version,
+   * with an extra await widening the window, found no stale read and no lost
+   * mention in 150 concurrent rounds - against fake-indexeddb, whose
+   * scheduler is not a browser's, so that rules it out for the test harness
+   * rather than in general.
+   *
+   * Guarded anyway, because the ordering that saves it is incidental: two
+   * debounce constants that happen not to collide, neither of them written
+   * down as a constraint on the other. The cost is holding `notes` for the
+   * length of a rebuild.
+   */
+  // Passed as an array: Dexie's positional overloads stop at five tables.
+  return db.transaction(
+    "rw",
+    [
+      db.notes,
+      db.entities,
+      db.entityAliases,
+      db.mentionSuppressions,
+      db.entityMentions,
+    ],
+    async () => {
+      const recognizer = await buildCampaignRecognizer(campaignId);
 
-  // Trashed notes are excluded by the index range, or the next vocabulary
-  // change would rebuild mentions for them and quietly restore their backlinks.
-  const [notes, suppressions] = await Promise.all([
-    listLiveNotes(campaignId),
-    db.mentionSuppressions.where("campaignId").equals(campaignId).toArray(),
-  ]);
+      // Trashed notes are excluded by the index range, or the next vocabulary
+      // change would rebuild mentions for them and quietly restore their
+      // backlinks.
+      const [notes, suppressions] = await Promise.all([
+        listLiveNotes(campaignId),
+        db.mentionSuppressions.where("campaignId").equals(campaignId).toArray(),
+      ]);
 
-  // Grouped once rather than queried per note: a full reindex over a large
-  // campaign would otherwise issue one lookup per note.
-  const suppressedByNote = new Map<ID, Set<string>>();
-  for (const s of suppressions) {
-    let set = suppressedByNote.get(s.noteId);
-    if (!set) {
-      set = new Set();
-      suppressedByNote.set(s.noteId, set);
-    }
-    set.add(suppressionKey(s.entityId, s.occurrenceIndex));
-  }
+      // Grouped once rather than queried per note: a full reindex over a large
+      // campaign would otherwise issue one lookup per note.
+      const suppressedByNote = new Map<ID, Set<string>>();
+      for (const s of suppressions) {
+        let set = suppressedByNote.get(s.noteId);
+        if (!set) {
+          set = new Set();
+          suppressedByNote.set(s.noteId, set);
+        }
+        set.add(suppressionKey(s.entityId, s.occurrenceIndex));
+      }
 
-  const rows: EntityMention[] = [];
-  for (const note of notes) {
-    const matches = filterSuppressed(
-      recognizer.findMatches(note.contentText),
-      suppressedByNote.get(note.id) ?? EMPTY_SUPPRESSIONS,
-    );
+      const rows: EntityMention[] = [];
+      for (const note of notes) {
+        const matches = filterSuppressed(
+          recognizer.findMatches(note.contentText),
+          suppressedByNote.get(note.id) ?? EMPTY_SUPPRESSIONS,
+        );
 
-    for (const match of matches) {
-      rows.push({
-        id: newId(),
-        entityId: match.entityId,
-        noteId: note.id,
-        campaignId,
-        from: match.start,
-        to: match.end,
-        detectedText: match.detectedText,
-        occurrence: match.occurrence,
-      });
-    }
-  }
+        for (const match of matches) {
+          rows.push({
+            id: newId(),
+            entityId: match.entityId,
+            noteId: note.id,
+            campaignId,
+            from: match.start,
+            to: match.end,
+            detectedText: match.detectedText,
+            occurrence: match.occurrence,
+          });
+        }
+      }
 
-  await db.transaction("rw", db.entityMentions, async () => {
-    await db.entityMentions.where("campaignId").equals(campaignId).delete();
-    if (rows.length > 0) await db.entityMentions.bulkAdd(rows);
-  });
+      await db.entityMentions.where("campaignId").equals(campaignId).delete();
+      if (rows.length > 0) await db.entityMentions.bulkAdd(rows);
 
-  return rows.length;
+      return rows.length;
+    },
+  );
 }
 
 /**
