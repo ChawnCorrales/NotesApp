@@ -48,6 +48,11 @@ import {
 import { useCampaign } from "./campaign-context";
 import { useNavigation } from "./navigation-context";
 import { AddToCollection } from "./AddToCollection";
+import {
+  clearDraft,
+  readDraft,
+  writeDraft,
+} from "@/lib/storage/unsaved-draft";
 import { CreateEntityDialog } from "./CreateEntityDialog";
 import { SelectionMenu, type SelectionTarget } from "./SelectionMenu";
 
@@ -141,6 +146,9 @@ export function NoteEditor({ noteId }: { noteId: string }) {
           content: JSON.stringify(editor.getJSON()),
           contentText: flat.text,
         });
+        // The database now holds these words, so the holding pen is no longer
+        // evidence of anything.
+        clearDraft(noteId);
         await syncMentionsForNote(noteId, campaign.id, matches);
         await syncTasksForNote(noteId, campaign.id, extractTasks(editor.state.doc));
       } finally {
@@ -165,6 +173,10 @@ export function NoteEditor({ noteId }: { noteId: string }) {
       onUpdate({ editor: instance }) {
         if (saveTimer.current) clearTimeout(saveTimer.current);
         saveTimer.current = setTimeout(() => {
+          // Forget the timer as it fires. Left set, it reads as a save still
+          // pending, and every later flush writes a draft and saves again over
+          // work that was already on disk.
+          saveTimer.current = null;
           void persist(instance);
         }, SAVE_DEBOUNCE_MS);
       },
@@ -189,14 +201,34 @@ export function NoteEditor({ noteId }: { noteId: string }) {
 
     loadedNoteId.current = note.id;
 
-    const content: JSONContent | string = note.content
-      ? (JSON.parse(note.content) as JSONContent)
-      : "";
+    // Anything stashed after the note was last written is a page that died
+    // mid-sentence. Prefer it, and put it straight back on the save path so the
+    // recovery itself is not the next thing to be lost.
+    const draft = readDraft(note.id);
+    const recovered = draft && draft.at > note.updatedAt ? draft : null;
+
+    const content: JSONContent | string = recovered
+      ? (JSON.parse(recovered.content) as JSONContent)
+      : note.content
+        ? (JSON.parse(note.content) as JSONContent)
+        : "";
     // `emitUpdate: false` keeps loading a note from looking like an edit, which
     // would schedule a save and bump updatedAt on every note you merely open.
     editor.commands.setContent(content, { emitUpdate: false });
     editor.commands.focus("end");
-  }, [editor, note]);
+
+    // Deliberately silent. A GM who looks up mid-session wants their sentence
+    // back, not a dialog about it; the words are simply there, and the save
+    // below makes them permanent within the usual debounce.
+    if (recovered) {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(() => {
+        saveTimer.current = null;
+        const instance = editorRef.current;
+        if (instance) void persist(instance);
+      }, SAVE_DEBOUNCE_MS);
+    }
+  }, [editor, note, persist]);
 
   /**
    * Push the vocabulary into the editor, and repaint when it changes.
@@ -216,22 +248,63 @@ export function NoteEditor({ noteId }: { noteId: string }) {
   }, [editor, recognizer, lookup, suppressedKeys]);
 
   /**
-   * Flush any pending save when unmounting or switching notes.
+   * Write whatever is sitting in the debounce window, right now.
    *
-   * Clearing the timer alone would silently discard everything typed in the
-   * last debounce window — the exact keystrokes a user loses by clicking away
+   * Clearing the timer alone would silently discard everything typed since the
+   * last keystroke — the exact words a user loses by clicking away
    * mid-sentence, and the kind of loss that destroys trust in a notes app.
    */
-  useEffect(() => {
-    const editorAtMount = editorRef;
-    return () => {
-      if (!saveTimer.current) return;
-      clearTimeout(saveTimer.current);
-      saveTimer.current = null;
-      const instance = editorAtMount.current;
-      if (instance) void persist(instance);
-    };
+  const flushPendingSave = useCallback(() => {
+    if (!saveTimer.current) return;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    const instance = editorRef.current;
+    if (!instance) return;
+    // Stash first, and synchronously. persist() below may well not finish - on
+    // a teardown the page is gone before IndexedDB commits - but this setItem
+    // has completed by the time this line has.
+    writeDraft(noteId, {
+      content: JSON.stringify(instance.getJSON()),
+      text: flattenDoc(instance.state.doc).text,
+      at: Date.now(),
+    });
+    void persist(instance);
   }, [noteId, persist]);
+
+  /* Unmounting, or switching to another note. */
+  useEffect(() => {
+    return () => flushPendingSave();
+  }, [noteId, flushPendingSave]);
+
+  /**
+   * Leaving the page entirely: closing the tab, reloading, navigating away, or
+   * switching apps on a phone.
+   *
+   * React does not reliably unmount on page teardown, so the effect above does
+   * not cover it. Measured before this existed: type, reload within 600ms, and
+   * the text was gone — 0ms and 300ms lost it, 700ms and 1200ms survived,
+   * tracking SAVE_DEBOUNCE_MS exactly.
+   *
+   * visibilitychange is the load-bearing one. It fires while the page is still
+   * alive and able to finish an IndexedDB write, and it is the last such moment
+   * a phone reliably gives you. pagehide covers a desktop navigation that never
+   * hides first. beforeunload is deliberately not used: browsers increasingly
+   * ignore it, and registering it forfeits the back/forward cache.
+   *
+   * Best effort by nature — nothing can guarantee an async write survives a
+   * teardown — but it turns a 600ms hole into a race the writer usually wins.
+   */
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flushPendingSave();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flushPendingSave);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", flushPendingSave);
+    };
+  }, [flushPendingSave]);
 
   /**
    * Selection state, tracked explicitly.
