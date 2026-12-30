@@ -11,7 +11,6 @@ import {
   createNote,
   mentions,
   openApp,
-  settle,
   typeInEditor,
   saved,
   readStore,
@@ -94,7 +93,6 @@ test("a trashed note drops out of an entity's backlinks, and returns on restore"
 
   await openTrash(page);
   await trashedNote(page, "Session 5").getByRole("button", { name: "Restore" }).click();
-  await settle(page);
 
   await mentions(page).first().click();
   await page.getByTestId("popover-open-entity").click();

@@ -15,7 +15,6 @@ import {
   mentions,
   openApp,
   openSidebarNote,
-  settle,
   typeInEditor,
   saved,
 } from "./helpers";
@@ -38,8 +37,6 @@ test("flag a name once, and later mentions link themselves", async ({ page }) =>
   await expect(mentions(page)).toHaveCount(1);
   await expect(mentions(page).first()).toHaveText("Marrow");
   await expect(mentions(page).first()).toHaveAttribute("data-entity-theme", "npc");
-
-  await settle(page);
 
   // 7-8. Following the mention reaches the entity, which lists both notes.
   await mentions(page).first().click();
@@ -64,7 +61,6 @@ test("flag a name once, and later mentions link themselves", async ({ page }) =>
 
   // 11. The mention - and the backlink it justified - are gone.
   await expect(mentions(page)).toHaveCount(0);
-  await settle(page);
 
   await openSidebarNote(page, "Session 1");
   await mentions(page).first().click();
@@ -126,7 +122,6 @@ test("aliases resolve to the same entity", async ({ page }) => {
   await expect(mentions(page)).toHaveCount(1);
   await expect(mentions(page).first()).toHaveText("Verena");
 
-  await settle(page);
   await mentions(page).first().click();
   await page.getByTestId("popover-open-entity").click();
 

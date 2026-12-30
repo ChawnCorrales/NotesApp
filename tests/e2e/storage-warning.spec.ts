@@ -69,7 +69,14 @@ test("dismissing the warning keeps it gone across a reload", async ({ page }) =>
 
   // A bar that returns every morning trains the GM to dismiss it unread.
   await page.reload();
-  await settle(page);
+  // A page that has not rendered yet carries no warning either, so wait for the
+  // app to actually be back before reading anything into its absence.
+  await expect(
+    page.getByRole("navigation", { name: "Campaign navigation" }),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId("recent-notes").getByRole("button", { name: "Session 1", exact: true }),
+  ).toBeVisible();
   await expect(warning(page)).toHaveCount(0);
 });
 

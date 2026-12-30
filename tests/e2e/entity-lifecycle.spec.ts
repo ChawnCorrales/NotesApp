@@ -16,7 +16,6 @@ import {
   mentions,
   openApp,
   openSidebarNote,
-  settle,
   typeInEditor,
 } from "./helpers";
 
@@ -58,7 +57,10 @@ test("an entity can be deleted, and the writing is untouched", async ({ page }) 
   await expect(content(page)).toContainText("1 backlink");
   await content(page).getByTestId("confirm-delete-entity").click();
 
-  // Landed in the section, which no longer lists it.
+  // Landed in the section, which no longer lists it. The empty state first:
+  // `section-entity` does not exist outside SectionView, so its absence was
+  // equally true of the entity page we were on a moment ago.
+  await expect(content(page).getByText("Nothing in Characters yet")).toBeVisible();
   await expect(content(page).getByTestId("section-entity")).toHaveCount(0);
 
   await openSidebarNote(page, "Session 1");
@@ -106,7 +108,6 @@ test("merging a duplicate keeps the mentions both of them collected", async ({
 
   // Landed on the survivor, which now answers for both notes.
   await expect(content(page).getByLabel("Entity name")).toHaveValue("Marrow");
-  await settle(page);
   await expect(backlink(page, "Session 1")).toBeVisible();
   await expect(backlink(page, "Session 2")).toBeVisible();
 

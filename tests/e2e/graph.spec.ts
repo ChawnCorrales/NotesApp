@@ -12,7 +12,6 @@ import {
   createEntityFromTrailingWord,
   createNote,
   openApp,
-  settle,
   typeInEditor,
   saved,
   readStore,
@@ -69,7 +68,6 @@ test("a stated relationship becomes an edge", async ({ page }) => {
   await content(page).getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByText("contains")).toBeVisible();
 
-  await settle(page);
   await openMindMap(page);
 
   await expect(graphNodes(page)).toHaveCount(2);
@@ -216,6 +214,9 @@ test("the hop controls only appear once something is focused", async ({ page }) 
   await buildChain(page);
   await openMindMap(page);
 
+  // The map first. An empty page has no hop controls on it either, so the
+  // absence below says nothing until there is something to be absent from.
+  await expect(graphNodes(page)).toHaveCount(4);
   await expect(content(page).getByTestId("hops-2")).toHaveCount(0);
 
   await content(page).getByLabel("Focus on an entity").selectOption({ label: "Marrow" });

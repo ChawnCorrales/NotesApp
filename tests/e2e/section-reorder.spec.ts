@@ -20,7 +20,6 @@ import {
   createNote,
   openApp,
   sectionsStored,
-  settle,
   typeInEditor,
 } from "./helpers";
 
@@ -173,7 +172,6 @@ test("an entity dropped on a section still files it there", async ({ page }) => 
 test("a note dropped on a section reorders nothing", async ({ page }) => {
   await openApp(page);
   await createNote(page, "Session 1");
-  await settle(page);
 
   const orderBefore = await sidebarOrder(page);
   await draggableNote(page, "Session 1").dragTo(section(page, "Factions"));
@@ -196,7 +194,6 @@ test("a card picked up and abandoned does not move on the next drop", async ({
 }) => {
   await openApp(page);
   await createNote(page, "Session 1");
-  await settle(page);
   await openCanon(page);
 
   const card = (name: string) =>

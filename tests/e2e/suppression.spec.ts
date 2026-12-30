@@ -60,14 +60,12 @@ test("a rejected occurrence does not disable the entity elsewhere", async ({
   await createNote(page, "Session 5");
   await typeInEditor(page, "Ash spoke first. Ash left later.");
   await expect(mentions(page)).toHaveCount(2);
-  await settle(page);
 
   await mentions(page).first().click();
   await page.getByTestId("popover-not-this-entity").click();
   // Wait on the visible consequence rather than a fixed delay, so the write
   // that follows cannot start while the suppression is still in flight.
   await expect(mentions(page)).toHaveCount(1);
-  await settle(page);
 
   // Another note is untouched by the correction.
   await createNote(page, "Session 6");
@@ -90,7 +88,6 @@ test("rejecting the only mention removes the note's backlink", async ({ page }) 
   await mentions(page).first().click();
   await page.getByTestId("popover-not-this-entity").click();
   await expect(mentions(page)).toHaveCount(0);
-  await settle(page);
 
   await openSidebarNote(page, "Names");
   await expect(mentions(page)).toHaveCount(1);
