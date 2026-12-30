@@ -15,6 +15,7 @@ import {
   settle,
   typeInEditor,
   saved,
+  readStore,
 } from "./helpers";
 
 function graphNodes(page: Page) {
@@ -1046,6 +1047,12 @@ test("a node stays where it was put across a reload", async ({ page }) => {
   const dropped = await dragNode(page, marrow, 150, 95);
   expect(dropped).not.toBe(before);
 
+  // `saveGraphPosition` is not awaited on drag stop, and the transform above is
+  // local React state, so the reload can outrun the write it is meant to prove.
+  await expect
+    .poll(async () => ((await readStore(page, "graphPositions")) as unknown[]).length)
+    .toBe(1);
+
   await page.reload();
   await openMindMap(page);
 
@@ -1064,6 +1071,24 @@ test("only the nodes that were moved are remembered", async ({ page }) => {
   const stayed = await settledNodeTransform(greyhaven);
 
   await dragNode(page, marrow, 160, 60);
+
+  /*
+   * The claim is about what was stored, and the reload cannot carry it: a node
+   * nobody moved returns to wherever the layout puts it, which is where it
+   * already was. Checking Greyhaven afterwards therefore passed whether every
+   * position had been saved, only Marrow's, or none at all. One row, and that
+   * row Marrow's, is the claim itself - and it gates the reload too, which
+   * `saveGraphPosition` leaves un-awaited.
+   */
+  const stored = (await readStore(page, "entities")) as { id: string; name: string }[];
+  const marrowId = stored.find((e) => e.name === "Marrow")?.id;
+  expect(marrowId).toBeTruthy();
+  await expect
+    .poll(async () =>
+      ((await readStore(page, "graphPositions")) as { id: string }[]).map((r) => r.id),
+    )
+    .toEqual([marrowId]);
+
   await page.reload();
   await openMindMap(page);
 

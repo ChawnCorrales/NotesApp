@@ -26,7 +26,19 @@ test("a campaign started and named is still open after a reload", async ({ page 
   await switcher.click();
   await page.getByTestId("campaign-new").click();
 
-  await expect(switcher).toContainText("Untitled Campaign");
+  /*
+   * Not "the switcher says Untitled Campaign": the first campaign is called
+   * that too, so the switcher said it before the click as well. Left there,
+   * this test passed with a New campaign button that did nothing at all - the
+   * fill below simply renamed the first campaign, and every assertion after it
+   * agreed. What only the new campaign has is an empty Recent list, the first
+   * one having been given a note above.
+   */
+  await expect(
+    page
+      .getByTestId("recent-notes")
+      .getByRole("button", { name: "Session 1", exact: true }),
+  ).toHaveCount(0);
 
   // The name lives on the canon heading, and creating a note left us in the
   // editor, so go there before naming it.

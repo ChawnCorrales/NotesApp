@@ -13,7 +13,7 @@
  */
 
 import { expect, test, type Page } from "@playwright/test";
-import { content, liftOnto, openApp } from "./helpers";
+import { content, liftOnto, openApp, sectionsStored } from "./helpers";
 
 function sidebar(page: Page) {
   return page.getByRole("navigation", { name: "Campaign navigation" });
@@ -78,6 +78,12 @@ test("what the list shows while a section is held is what gets stored", async ({
   const held = await sidebarOrder(page);
   expect(held[0]).toBe("Locations");
   await page.mouse.up();
+
+  // The drop commits without being awaited - `sort-preview.tsx` fires the write
+  // and returns - so a reload on its heels can read the old order straight back.
+  // Waiting on storage here is also this test's own claim, stated once: what the
+  // list showed mid-gesture is what ends up on disk.
+  await sectionsStored(page, held);
 
   await page.reload();
   await expect(section(page, "Characters")).toBeVisible();
