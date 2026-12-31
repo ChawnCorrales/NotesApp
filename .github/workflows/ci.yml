@@ -135,7 +135,14 @@ jobs:
       # The denominator must match the matrix above: Playwright splits the
       # suite into that many slices and runs the one asked for, so a mismatch
       # silently skips tests rather than failing.
+      # PLAYWRIGHT_BLOB_OUTPUT_NAME, because the default name is report-<shard>.zip
+      # and the static job below shards 1-4 as well. The download step collects
+      # both jobs' artifacts into one directory with merge-multiple, so two
+      # files called report-1.zip overwrite each other there and the merge dies
+      # on a corrupt zip. Naming both runs explicitly is what keeps them apart.
       - name: Run Playwright
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: report-dev-${{ matrix.shard }}.zip
         run: npx playwright test --shard=${{ matrix.shard }}/4
 
       # always(), not failure(). A test that fails and then passes on retry
@@ -213,7 +220,11 @@ jobs:
       # through webServer, so the export under test is always this commit's.
       # Four shards each build their own copy, which costs about 17s of runner
       # time apiece and buys not having to pass `out/` between jobs.
+      # See the dev job: the name has to be unique across both jobs, not just
+      # within this one.
       - name: Run Playwright against the export
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: report-static-${{ matrix.shard }}.zip
         run: npx playwright test -c playwright.static.config.ts --shard=${{ matrix.shard }}/4
 
       # Named apart from the dev-server shards so both sets survive into the
