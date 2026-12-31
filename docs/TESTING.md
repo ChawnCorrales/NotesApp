@@ -20,11 +20,32 @@ than one that touches every line and still lets a backlink quietly disappear.
 | `tests/e2e` | Playwright | Chromium | The whole loop in a real browser: contenteditable, selection, decorations, reload |
 
 ```bash
-npm test               # all three Vitest projects
-npm run test:unit      # fastest feedback while changing matching rules
-npm run test:e2e       # Playwright; starts the dev server if not already running
-npm run test:types     # typechecks tests (they are excluded from the app build)
+npm test                  # all four Vitest projects
+npm run test:unit         # fastest feedback while changing matching rules
+npm run test:e2e          # Playwright; starts the dev server if not already running
+npm run test:e2e:static   # Playwright; builds and serves the export instead
+npm run test:types        # typechecks tests (they are excluded from the app build)
 ```
+
+### Two targets for the same browser tests
+
+The app has no server side, so `next build` with `output: "export"` emits the
+whole product into `out/` as files any web server can serve. That folder is the
+thing a host would deploy, and the browser treats it differently from the dev
+server: it hydrates prerendered HTML, resolves hashed asset URLs, and gets a
+static `404.html` instead of a framework-rendered one.
+
+For a long time the suite drove `next dev` and nothing else, so a green run said
+the *development* build works. `playwright.static.config.ts` runs the identical
+150 tests against the export. It inherits the default config by spreading it, so
+timeouts, retries and reporters cannot drift apart; it changes the base URL, the
+server command, and the project name (`chromium-static`, which is how a merged
+report tells the two runs apart).
+
+CI runs both, four shards each. The build itself is a third guard: Next fails
+`next build` outright on anything an export cannot represent - a route handler
+reading a `Request`, a cookie, a redirect - so an unsupported feature cannot
+reach the browser tests at all.
 
 ### Why the editor is not tested in jsdom
 
@@ -245,9 +266,9 @@ never look good because recognition silently stopped working.
   Shift+ArrowLeft. Keyboard selection was systematically off by one and produced
   entities named `sh` and `eyhaven`. ProseMirror still syncs from the DOM
   selection, so the code path under test is unchanged.
-- **Two workers, not more.** All Playwright workers share one dev server; higher
-  parallelism slows renders enough that debounced recognition starts racing the
-  assertions.
+- **Two workers, not more.** All Playwright workers share one server - the dev
+  server, or the static one serving `out/`; higher parallelism slows renders
+  enough that debounced recognition starts racing the assertions.
 
 ## Access patterns and indexes
 

@@ -1,14 +1,16 @@
 # Runs the checks that were previously only ever run by hand.
 #
-# The point is not that the suites are new — there are 69 guard tests, 625
-# unit tests and 139 Playwright tests, and they were all passing before this
+# The point is not that the suites are new — there are 776 Vitest tests across
+# four projects and 150 Playwright tests, and they were all passing before this
 # file existed. The point is that nothing ran them unless somebody remembered
 # to, which makes "the tests pass" a claim rather than a fact. A green check
 # on a branch is the cheapest way to stop that being a matter of trust.
 #
-# Two jobs rather than one, in parallel: the fast checks come back in about a
-# minute, so a type error or a lint failure does not sit behind five minutes of
-# browser tests before you hear about it.
+# Several jobs rather than one, in parallel: the fast checks come back in about
+# a minute, so a type error or a lint failure does not sit behind five minutes
+# of browser tests before you hear about it. The browser tests themselves run
+# twice over - once against the dev server, once against the exported build -
+# because those are two different artefacts and only one of them is deployable.
 
 name: CI
 
@@ -67,6 +69,13 @@ jobs:
 
       # The real gate on whether this can ever be deployed. tsc checks types;
       # only a build catches what Next itself refuses to compile.
+      #
+      # Since next.config.ts sets output: "export", this also proves the app
+      # has nothing in it that a static export cannot represent - a route
+      # handler reading a Request, a cookie, a redirect. Next fails the build
+      # on those rather than exporting something subtly broken, so this step is
+      # the whole build-time half of static-export coverage. The runtime half
+      # is the e2e-static job below.
       - name: Build
         run: npm run build
 
@@ -126,7 +135,14 @@ jobs:
       # The denominator must match the matrix above: Playwright splits the
       # suite into that many slices and runs the one asked for, so a mismatch
       # silently skips tests rather than failing.
+      # PLAYWRIGHT_BLOB_OUTPUT_NAME, because the default name is report-<shard>.zip
+      # and the static job below shards 1-4 as well. The download step collects
+      # both jobs' artifacts into one directory with merge-multiple, so two
+      # files called report-1.zip overwrite each other there and the merge dies
+      # on a corrupt zip. Naming both runs explicitly is what keeps them apart.
       - name: Run Playwright
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: report-dev-${{ matrix.shard }}.zip
         run: npx playwright test --shard=${{ matrix.shard }}/4
 
       # always(), not failure(). A test that fails and then passes on retry
@@ -148,16 +164,92 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # Four shards produce four blob reports that each know nothing of the others.
-  # This is what turns them back into one run: a single html report, with the
-  # traces the shards captured embedded in it, so a flake is one artifact to
-  # open rather than a hunt through four.
+  # The same 150 tests, against the exported build rather than the dev server.
+  #
+  # The app has no server side, so `output: "export"` makes `next build`
+  # produce the entire product as a folder of static files. That folder is what
+  # a host would serve, and until this job existed nothing ever loaded it: the
+  # suite drove `next dev` exclusively, so "the tests pass" meant the
+  # development build works. Everything a browser does differently against an
+  # exported app - hydrating prerendered HTML, resolving hashed asset URLs,
+  # handling a 404 - went unexercised.
+  #
+  # A separate job rather than more shards on the one above, because it is a
+  # different artefact under test and a failure here means something quite
+  # different from a failure there: this one says the app breaks when deployed.
+  e2e-static:
+    name: End-to-end tests, static export (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Resolve Playwright version
+        id: pw
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # Same key as the dev-server job, deliberately: both want the identical
+      # browser build, and a second key would double the download for nothing.
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        id: pw-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
+      - name: Install Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Chromium system dependencies
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      # No build step here: playwright.static.config.ts builds and serves
+      # through webServer, so the export under test is always this commit's.
+      # Four shards each build their own copy, which costs about 17s of runner
+      # time apiece and buys not having to pass `out/` between jobs.
+      # See the dev job: the name has to be unique across both jobs, not just
+      # within this one.
+      - name: Run Playwright against the export
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: report-static-${{ matrix.shard }}.zip
+        run: npx playwright test -c playwright.static.config.ts --shard=${{ matrix.shard }}/4
+
+      # Named apart from the dev-server shards so both sets survive into the
+      # merge, where the project name tells them apart.
+      - name: Keep this shard's blob report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-static-${{ matrix.shard }}
+          path: blob-report/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Eight shards now - four against the dev server, four against the export -
+  # each producing a blob report that knows nothing of the others. This is what
+  # turns them back into one run: a single html report, with the traces the
+  # shards captured embedded in it, so a flake is one artifact to open rather
+  # than a hunt through eight. The two runs stay distinguishable inside it by
+  # project name, chromium versus chromium-static.
   e2e-report:
     name: Playwright report
     # always(), so the report exists precisely when the suite failed, which is
     # when anyone wants to read it.
     if: always()
-    needs: e2e
+    needs: [e2e, e2e-static]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
