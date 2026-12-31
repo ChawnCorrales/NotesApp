@@ -12,9 +12,9 @@ import {
   createEntityFromTrailingWord,
   createNote,
   openApp,
-  settle,
   typeInEditor,
   saved,
+  readStore,
 } from "./helpers";
 
 function graphNodes(page: Page) {
@@ -68,7 +68,6 @@ test("a stated relationship becomes an edge", async ({ page }) => {
   await content(page).getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByText("contains")).toBeVisible();
 
-  await settle(page);
   await openMindMap(page);
 
   await expect(graphNodes(page)).toHaveCount(2);
@@ -215,6 +214,9 @@ test("the hop controls only appear once something is focused", async ({ page }) 
   await buildChain(page);
   await openMindMap(page);
 
+  // The map first. An empty page has no hop controls on it either, so the
+  // absence below says nothing until there is something to be absent from.
+  await expect(graphNodes(page)).toHaveCount(4);
   await expect(content(page).getByTestId("hops-2")).toHaveCount(0);
 
   await content(page).getByLabel("Focus on an entity").selectOption({ label: "Marrow" });
@@ -1046,6 +1048,12 @@ test("a node stays where it was put across a reload", async ({ page }) => {
   const dropped = await dragNode(page, marrow, 150, 95);
   expect(dropped).not.toBe(before);
 
+  // `saveGraphPosition` is not awaited on drag stop, and the transform above is
+  // local React state, so the reload can outrun the write it is meant to prove.
+  await expect
+    .poll(async () => ((await readStore(page, "graphPositions")) as unknown[]).length)
+    .toBe(1);
+
   await page.reload();
   await openMindMap(page);
 
@@ -1064,6 +1072,24 @@ test("only the nodes that were moved are remembered", async ({ page }) => {
   const stayed = await settledNodeTransform(greyhaven);
 
   await dragNode(page, marrow, 160, 60);
+
+  /*
+   * The claim is about what was stored, and the reload cannot carry it: a node
+   * nobody moved returns to wherever the layout puts it, which is where it
+   * already was. Checking Greyhaven afterwards therefore passed whether every
+   * position had been saved, only Marrow's, or none at all. One row, and that
+   * row Marrow's, is the claim itself - and it gates the reload too, which
+   * `saveGraphPosition` leaves un-awaited.
+   */
+  const stored = (await readStore(page, "entities")) as { id: string; name: string }[];
+  const marrowId = stored.find((e) => e.name === "Marrow")?.id;
+  expect(marrowId).toBeTruthy();
+  await expect
+    .poll(async () =>
+      ((await readStore(page, "graphPositions")) as { id: string }[]).map((r) => r.id),
+    )
+    .toEqual([marrowId]);
+
   await page.reload();
   await openMindMap(page);
 

@@ -110,7 +110,6 @@ test("linking a phrase to an existing entity recognises it everywhere", async ({
   // The phrase lights up in the note being written...
   await expect(mentions(page)).toHaveCount(1);
   await expect(mentions(page).first()).toHaveText("shopkeeper");
-  await settle(page);
 
   // ...and the entity now counts both notes, which is the point of an alias
   // over a one-off link.
@@ -134,7 +133,10 @@ test("a linked phrase is recognised in notes written later", async ({ page }) =>
     .getByTestId("selection-link-option")
     .filter({ hasText: "Marrow" })
     .click();
-  await settle(page);
+  // The alias has to be on disk before the next note is typed, or the word in it
+  // is read against a vocabulary that does not know the alias yet. The word
+  // lighting up here is that write, observed rather than waited out.
+  await expect(mentions(page)).toHaveCount(1);
 
   await createNote(page, "Session 3");
   await typeInEditor(page, "Later the shopkeeper closes up.");
@@ -162,7 +164,6 @@ test("Ignore removes one recognised mention and leaves the others", async ({
   await page.getByTestId("selection-ignore").click();
 
   await expect(mentions(page)).toHaveCount(2);
-  await settle(page);
 
   // Still an entity, still recognised elsewhere — this rejects an occurrence,
   // not the entity.
@@ -184,7 +185,6 @@ test("the ignored occurrence stays ignored after a reload", async ({ page }) => 
   await selectWordInEditor(page, "Ash");
   await page.getByTestId("selection-ignore").click();
   await expect(mentions(page)).toHaveCount(2);
-  await settle(page);
 
   await page.reload();
   await page

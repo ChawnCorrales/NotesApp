@@ -11,6 +11,7 @@ import {
   createEntityFromTrailingWord,
   createNote,
   openApp,
+  readStore,
   typeInEditor,
 } from "./helpers";
 
@@ -112,9 +113,26 @@ test("a new section can be created and ordered", async ({ page }) => {
 
   await section(page, "Ships").getByRole("button", { name: "Move Ships earlier" }).click();
 
-  // Polled, because the reorder is a database write the grid re-renders from —
-  // reading the DOM straight after the click races it.
-  await expect.poll(async () => (await names()).at(-2)).toBe("Ships");
+  /*
+   * Against storage, not the grid. The earlier comment here had it backwards:
+   * the arrow renders `sort-preview.tsx`'s optimistic order and fires the write
+   * without awaiting it, so the grid redrawing is not the reorder being saved,
+   * and polling the DOM would pass on the preview alone.
+   */
+  await expect
+    .poll(async () => {
+      const types = (await readStore(page, "entityTypes")) as {
+        name: string;
+        sortOrder: number;
+        hidden?: boolean;
+      }[];
+      return types
+        .filter((t) => !t.hidden)
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((t) => t.name)
+        .at(-2);
+    })
+    .toBe("Ships");
 });
 
 test("tabs keep separate views open", async ({ page }) => {

@@ -12,7 +12,6 @@ import {
   createEntityFromTrailingWord,
   createNote,
   openApp,
-  settle,
   typeInEditor,
 } from "./helpers";
 
@@ -25,7 +24,6 @@ test("a forked campaign arrives with the world and not the old notes", async ({
   await createNote(page, "Session 1");
   await typeInEditor(page, "The party met Marrow");
   await createEntityFromTrailingWord(page, "Marrow", "Characters");
-  await settle(page);
 
   await page.getByTestId("campaign-switcher").click();
   await page.getByTestId("campaign-fork").click();

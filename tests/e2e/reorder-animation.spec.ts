@@ -20,7 +20,6 @@ import {
   createEntityFromTrailingWord,
   createNote,
   openApp,
-  settle,
   typeInEditor,
 } from "./helpers";
 
@@ -144,7 +143,6 @@ test("entity cards slide as the filter narrows them", async ({ page }) => {
     await typeInEditor(page, sentence);
     await createEntityFromTrailingWord(page, name, "Characters");
   }
-  await settle(page);
 
   await section(page, "Characters").click();
   const cards = content(page).locator("[data-entity-name]");
@@ -177,7 +175,6 @@ test("a filtered grid still arrives instantly under reduced motion", async ({
     await typeInEditor(page, sentence);
     await createEntityFromTrailingWord(page, name, "Characters");
   }
-  await settle(page);
 
   await section(page, "Characters").click();
   await expect(content(page).locator("[data-entity-name]")).toHaveCount(2);

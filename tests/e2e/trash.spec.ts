@@ -11,9 +11,9 @@ import {
   createNote,
   mentions,
   openApp,
-  settle,
   typeInEditor,
   saved,
+  readStore,
 } from "./helpers";
 
 function sidebar(page: Page) {
@@ -93,7 +93,6 @@ test("a trashed note drops out of an entity's backlinks, and returns on restore"
 
   await openTrash(page);
   await trashedNote(page, "Session 5").getByRole("button", { name: "Restore" }).click();
-  await settle(page);
 
   await mentions(page).first().click();
   await page.getByTestId("popover-open-entity").click();
@@ -142,7 +141,21 @@ test("the trash survives a reload", async ({ page }) => {
   await createNote(page, "Session 1");
   await typeInEditor(page, "Kept in the trash.");
   await noteRow(page, "Session 1").getByRole("button", { name: "Delete Session 1" }).click();
-  await settle(page);
+
+  /*
+   * This replaces the suite's one load-bearing sleep. It was the only thing
+   * standing between the click and the reload, so what the test really rested
+   * on was 1.6 seconds being long enough on every machine that ever ran it.
+   * The reload needs the soft-delete to be on disk, so wait for that instead:
+   * `NOT_DELETED` is 0, and trashing sets a timestamp.
+   */
+  await expect
+    .poll(async () =>
+      ((await readStore(page, "notes")) as { deletedAt?: number }[]).some(
+        (note) => (note.deletedAt ?? 0) !== 0,
+      ),
+    )
+    .toBe(true);
 
   await page.reload();
   await expect(sidebar(page)).toBeVisible();

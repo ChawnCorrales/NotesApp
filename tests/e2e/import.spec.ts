@@ -12,7 +12,6 @@ import {
   createNote,
   mentions,
   openApp,
-  settle,
   typeInEditor,
 } from "./helpers";
 
@@ -50,7 +49,6 @@ test("imported notes are recognised and backlinked", async ({ page }) => {
   // Two mentions in the imported note: the sentence and the task.
   await expect(mentions(page)).toHaveCount(2);
 
-  await settle(page);
   await mentions(page).first().click();
   await page.getByTestId("popover-open-entity").click();
 
@@ -120,7 +118,6 @@ test("imported notes persist across a reload", async ({ page }) => {
 
   await importFiles(page, [markdownFile("lore.md", "# Lore\n\nThe Ashen Crown was lost.")]);
   await expect(page.getByLabel("Note title")).toHaveValue("Lore");
-  await settle(page);
 
   await page.reload();
   await expect(

@@ -126,9 +126,15 @@ test("refuses to move a folder inside its own subtree", async ({ page }) => {
   await field.fill("Factions");
   await field.press("Enter");
 
+  // Nothing above has confirmed the subfolder was written, and an absent button
+  // is also what an unrendered dialog shows - so without these two the picker
+  // assertion passed whether or not "Factions" ever existed.
+  await expect(folderRow(page, "Factions")).toBeVisible();
+
   // The picker does not offer the invalid destination in the first place.
   await folderRow(page, "Lore").getByRole("button", { name: "Move Lore" }).click();
   const dialog = page.getByRole("dialog", { name: "Move Lore" });
+  await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Lore / Factions" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
