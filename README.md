@@ -93,6 +93,11 @@ npm run dev
 Open http://localhost:3000. A campaign and the twelve default entity categories are
 created on first launch — there is no setup step.
 
+The app has no server side, so `npm run build` exports it to `out/` as plain
+files that any web server can serve. `npm run serve:static` serves that folder on
+port 3001 if you want to look at the built version. There is no `npm start`:
+`next start` runs a Node server, and an exported app does not have one.
+
 To try the core loop: write a sentence naming a place, select that name, choose
 **Create entity → Location**, then write a new note mentioning it again.
 
@@ -124,14 +129,19 @@ changes. It is derived data and can be discarded and regenerated safely.
 ## Testing
 
 ```bash
-npm test           # unit, integration and component tests
-npm run test:e2e   # Playwright end-to-end
+npm test                  # unit, integration and component tests
+npm run test:e2e          # Playwright, against the dev server
+npm run test:e2e:static   # the same tests, against the exported build
 ```
 
 Vitest covers matching rules, repository behaviour against a real IndexedDB, and
 component behaviour; Playwright covers the whole loop in a browser. The editor is
 deliberately not tested in a DOM shim. See [docs/TESTING.md](docs/TESTING.md) for
 what is covered and why.
+
+`test:e2e:static` builds the app and serves `out/` before running, so it takes
+about 20 seconds longer to start. It is the run that proves the thing a host would
+actually serve. CI runs both.
 
 ## Database
 

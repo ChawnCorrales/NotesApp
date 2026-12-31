@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "serve:static": "node scripts/serve-static.mjs out",
     "typegen": "next typegen",
-    "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -15,6 +15,7 @@
     "test:component": "vitest run --project component",
     "test:bench": "vitest run --project unit tests/unit/recognition-performance.test.ts",
     "test:e2e": "playwright test",
+    "test:e2e:static": "playwright test -c playwright.static.config.ts",
     "test:e2e:ui": "playwright test --ui",
     "test:types": "tsc -p tsconfig.test.json --noEmit"
   },
