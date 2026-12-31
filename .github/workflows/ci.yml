@@ -80,11 +80,14 @@ jobs:
         run: npm run build
 
   e2e:
-    # One shard per runner. The suite's own wall clock is ~6.8 minutes and the
-    # setup around it is ~1, so splitting the tests four ways brings the job to
-    # roughly three minutes rather than eight. Not four times faster: every
-    # shard pays the setup and starts its own dev server, and those costs do
-    # not divide.
+    # One shard per runner. The suite is ~6.6 minutes of test time and the setup
+    # around it is ~1, so splitting four ways brings the job to roughly three
+    # minutes rather than eight. Not four times faster: every shard pays the
+    # setup and starts its own dev server, and those costs do not divide.
+    #
+    # The split is weighted, not even - see PWTEST_SHARD_WEIGHTS below. An even
+    # split by test count left one shard running 184s against another's 56s,
+    # because Playwright divides by count and the slow tests are contiguous.
     name: End-to-end tests (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -143,6 +146,20 @@ jobs:
       - name: Run Playwright
         env:
           PLAYWRIGHT_BLOB_OUTPUT_NAME: report-dev-${{ matrix.shard }}.zip
+          # Playwright shards by test COUNT, and graph.spec.ts is 39 contiguous
+          # tests at ~5.5s each - over half the suite's runtime. An even split
+          # drops 33 of them into shard 2, which then runs three times longer
+          # than the others and sets this job's wall clock on its own. These
+          # weights are per-shard test counts (they sum to 150, and Playwright
+          # computes size as floor(weight * total / sumOfWeights), so when they
+          # sum to the total they are the counts exactly).
+          #
+          # Recompute after adding or removing tests - the numbers encode where
+          # the slow block currently sits in file order, so a new spec file
+          # sorting before graph.spec.ts silently invalidates them:
+          #   PLAYWRIGHT_JSON_OUTPUT_NAME=r.json npx playwright test --reporter=json
+          #   node scripts/shard-weights.mjs r.json 4
+          PWTEST_SHARD_WEIGHTS: "48:15:19:68"
         run: npx playwright test --shard=${{ matrix.shard }}/4
 
       # always(), not failure(). A test that fails and then passes on retry
@@ -225,6 +242,9 @@ jobs:
       - name: Run Playwright against the export
         env:
           PLAYWRIGHT_BLOB_OUTPUT_NAME: report-static-${{ matrix.shard }}.zip
+          # Same weights as the dev job: same tests, same order, so the same
+          # split applies. See there for what they mean and how to recompute.
+          PWTEST_SHARD_WEIGHTS: "48:15:19:68"
         run: npx playwright test -c playwright.static.config.ts --shard=${{ matrix.shard }}/4
 
       # Named apart from the dev-server shards so both sets survive into the

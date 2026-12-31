@@ -42,7 +42,16 @@ timeouts, retries and reporters cannot drift apart; it changes the base URL, the
 server command, and the project name (`chromium-static`, which is how a merged
 report tells the two runs apart).
 
-CI runs both, four shards each. The build itself is a third guard: Next fails
+CI runs both, four shards each. The shards are **weighted, not even**:
+`graph.spec.ts` is 39 contiguous tests at ~5.5s apiece, over half the whole
+suite's runtime, and Playwright divides work by test *count* — so an even split
+handed one shard 184s of work and another 56s. `PWTEST_SHARD_WEIGHTS` in the
+workflow sets per-shard test counts instead, spreading that block and taking the
+slowest shard from ~184s to ~102s. Those numbers encode where the slow block
+sits in file order, so they go stale when tests are added;
+`scripts/shard-weights.mjs` recomputes them from a measured run.
+
+The build itself is a third guard: Next fails
 `next build` outright on anything an export cannot represent - a route handler
 reading a `Request`, a cookie, a redirect - so an unsupported feature cannot
 reach the browser tests at all.
