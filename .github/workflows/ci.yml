@@ -145,13 +145,17 @@ jobs:
           PLAYWRIGHT_BLOB_OUTPUT_NAME: report-dev-${{ matrix.shard }}.zip
         run: npx playwright test --shard=${{ matrix.shard }}/4
 
-      # always(), not failure(). A test that fails and then passes on retry
-      # leaves the job green, so a failure() condition throws away the trace
-      # for the one kind of problem that is hardest to reproduce locally.
-      # test-results/ carries the traces themselves; the report links them.
-      # always(), not failure(). A test that fails and then passes on retry
-      # leaves the job green, so a failure() condition throws away the blob for
-      # the one kind of problem that is hardest to reproduce locally.
+      # always(), not failure(). Every shard has to contribute its blob for the
+      # merged report to be complete, and under a failure() condition a passing
+      # shard uploads nothing - so the report would be missing exactly the
+      # context that makes a failure in another shard readable.
+      #
+      # This was previously justified by retries instead: a test that failed
+      # and then passed left the job green, so failure() would discard it.
+      # Retries are off now (see playwright.config.ts) and that reasoning no
+      # longer holds, but the conclusion does. The note this replaces was also
+      # duplicated, and referred to uploading test-results/ - a step this
+      # workflow has never had.
       #
       # Named per shard because artifact names have to be unique within a run,
       # and because the merge job finds them by that pattern.
