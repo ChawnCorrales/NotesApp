@@ -43,6 +43,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Proof runs written by the verify-notesapp skill. The evidence is for the
+# run that produced it, not for the repo - screenshots go stale the moment
+# the UI moves, and they are large.
 verification/
 
 # Personal, per-machine Claude Code settings (plugin choices, overrides)
