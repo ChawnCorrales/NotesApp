@@ -15,7 +15,20 @@ export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 2 : 0,
+  // No retries, on CI either.
+  //
+  // CI retried twice, which meant a flaky test still reported green: the
+  // suite said "nothing broke, probably". Measured 2026-12-31 before removing
+  // it - the flake it was supposedly hiding could not be reproduced in 8
+  // consecutive full-suite runs with retries off, and no CI job in this
+  // repo shows a retry or a flaky test. The one 11-minute shard that looked
+  // like two retries burning time was a 6.8-minute apt-get installing
+  // Chromium system dependencies; its Playwright phase was 3.2m, 38 passed.
+  //
+  // So if this now fails intermittently, that is the setting doing its job.
+  // Fix the test, or the race it has found. Do not put the retries back:
+  // that only hides it again, and the next person pays for it.
+  retries: 0,
   // Every worker drives the same dev server, so high parallelism mostly buys
   // contention: renders get slow enough that debounced recognition starts
   // racing the assertions. Two is a good trade on a developer machine.

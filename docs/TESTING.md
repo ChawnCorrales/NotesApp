@@ -47,6 +47,21 @@ CI runs both, four shards each. The build itself is a third guard: Next fails
 reading a `Request`, a cookie, a redirect - so an unsupported feature cannot
 reach the browser tests at all.
 
+### No retries, so green means green
+
+CI used to run with `retries: 2`. That makes a flaky test report green, which
+means every green run says "nothing broke, probably" - and that softness spreads
+to every other claim the suite makes.
+
+Measured on 2026-12-31 before switching it off: 8 consecutive full-suite runs
+locally with retries off, all 150 passing, and no CI job in this repo shows a
+retry or a flaky test. One 11-minute shard looked like retries burning time and
+was not - 6.8 minutes of it was `apt-get` installing the system dependencies
+for Chromium, and its Playwright phase was 3.2 minutes with 38 passed.
+
+If a test now fails intermittently, that is this setting working. Fix the test,
+or the race it has found. Putting the retries back only hides it again.
+
 ### Why the editor is not tested in jsdom
 
 There are no React Testing Library tests of `NoteEditor`. ProseMirror depends on
